@@ -1,0 +1,714 @@
+import config from '../config';
+import logger from '../config/logger';
+import crypto from 'crypto';
+
+interface CreateBotParams {
+  meetingUrl: string;
+  botName?: string;
+  joinAt?: Date;
+}
+
+interface RecallBot {
+  id: string;
+  video_url: string | null;
+  status: {
+    code: string;
+    message: string | null;
+    created_at: string;
+  };
+  meeting_url: string;
+  bot_name: string;
+}
+
+interface TranscriptWord {
+  text: string;
+  start_time: number;
+  end_time: number;
+  confidence: number;
+}
+
+interface TranscriptSegment {
+  speaker: string;
+  speaker_id: number;
+  words: TranscriptWord[];
+}
+
+/**
+ * Async transcript format from Recall's download_url
+ * Matches the sample app's TranscriptPartSchema
+ * This is the format returned by the async transcription flow
+ */
+interface AsyncTranscriptPart {
+  participant: {
+    id: number | null;
+    name: string | null;
+    is_host: boolean | null;
+    platform: string | null;
+    extra_data: unknown;
+    email?: string | null;
+  };
+  words: Array<{
+    text: string;
+    start_timestamp?: {
+      relative: number;
+      absolute?: string | null;
+    } | null;
+    end_timestamp?: {
+      relative: number;
+      absolute?: string | null;
+    } | null;
+  }>;
+}
+
+/**
+ * Recording artifact response from GET /recording/{id}/
+ * Used to get transcript download_url via media_shortcuts
+ */
+interface RecordingArtifact {
+  id: string;
+  created_at: string;
+  started_at: string;
+  completed_at?: string;
+  status: {
+    code: 'processing' | 'done' | 'failed' | 'deleted';
+    sub_code: string | null;
+    updated_at: string;
+  };
+  media_shortcuts: {
+    transcript: {
+      id: string;
+      created_at: string;
+      status: {
+        code: 'processing' | 'done' | 'failed' | 'deleted';
+        sub_code: string | null;
+        updated_at: string;
+      };
+      data: {
+        download_url: string | null;
+        provider_data_download_url?: string | null;
+      };
+      diarization: {
+        use_separate_streams_when_available: boolean;
+      } | null;
+      provider: unknown;
+    } | null;
+  };
+}
+
+export interface ProcessedTranscript {
+  fullText: string;
+  segments: {
+    speaker: string;
+    text: string;
+    startTime: number;
+    endTime: number;
+  }[];
+  speakers: string[];
+}
+
+/**
+ * Response from Recall.ai transcript endpoints:
+ * - POST /recording/{id}/create_transcript/
+ * - GET /transcript/{id}/
+ * Matches: https://docs.recall.ai/reference/recording_create_transcript_create
+ */
+export interface TranscriptArtifact {
+  id: string;
+  recording: {
+    id: string;
+    metadata: Record<string, unknown> | null;
+  };
+  created_at: string;
+  status: {
+    code: 'processing' | 'done' | 'failed' | 'deleted';
+    sub_code: string | null;
+    updated_at: string;
+  };
+  metadata: Record<string, unknown>;
+  data: {
+    download_url: string | null;
+    provider_data_download_url: string | null;
+  };
+  diarization: {
+    use_separate_streams_when_available: boolean;
+  } | null;
+  provider: Record<string, unknown>;
+}
+
+class RecallService {
+  private baseUrl: string;
+  private headers: Record<string, string>;
+
+  constructor() {
+    const region = config.recall.region || 'us-east-1';
+    this.baseUrl = `https://${region}.recall.ai/api/v1`;
+    this.headers = {
+      'Authorization': `Token ${config.recall.apiKey}`,
+      'Content-Type': 'application/json',
+    };
+    logger.info(`Recall API configured for region: ${region}`);
+  }
+
+  /**
+   * Create a bot to join a meeting
+   * 
+   * Automatic leave configuration:
+   * - Leave after 10 seconds if alone (everyone_left)
+   * - Leave if stuck in waiting room for 5 minutes
+   * - Leave if nobody joins for 10 minutes  
+   * - Leave if recording never starts within 10 minutes
+   * - Leave if only bots remain for 5 minutes
+   * - Leave after 15 minutes of silence
+   */
+  async createBot(params: CreateBotParams): Promise<RecallBot> {
+    const { meetingUrl, botName = 'BrieflyAI Bot', joinAt } = params;
+
+    const body: Record<string, unknown> = {
+      meeting_url: meetingUrl,
+      bot_name: botName,
+
+      // Recording config - ensures recording artifact is generated properly
+      recording_config: {
+        video_mixed_layout: 'gallery_view',
+      },
+
+      automatic_leave: {
+        // Leave after 10 seconds if everyone leaves, activate after 30 seconds in call
+        everyone_left_timeout: {
+          timeout: 10,
+          activate_after: 30,
+        },
+        // Leave after 5 minutes in waiting room
+        waiting_room_timeout: 300,
+        // Leave if nobody joins within 10 minutes
+        noone_joined_timeout: 600,
+        // Leave if in call but not recording for 10 minutes
+        in_call_not_recording_timeout: 600,
+        // Leave if recording permission denied within 1 minute
+        recording_permission_denied_timeout: 60,
+        // Silence detection: leave after 15 minutes of silence, activate after 5 minutes
+        silence_detection: {
+          timeout: 900,
+          activate_after: 300,
+        },
+        // Bot detection: leave if only bots remain
+        bot_detection: {
+          using_participant_events: {
+            timeout: 300,
+            activate_after: 600,
+          },
+          using_participant_names: {
+            matches: ['bot', 'notetaker', 'recorder', 'briefly', 'otter', 'fireflies', 'grain', 'fathom'],
+            timeout: 300,
+            activate_after: 600,
+          },
+        },
+      },
+    };
+
+    if (joinAt) {
+      body.join_at = joinAt.toISOString();
+    }
+
+    try {
+      const response = await fetch(`${this.baseUrl}/bot/`, {
+        method: 'POST',
+        headers: this.headers,
+        body: JSON.stringify(body),
+      });
+
+      if (!response.ok) {
+        const error = await response.json() as { detail?: string };
+        logger.error('Recall API error:', error);
+        throw new Error(`Failed to create bot: ${error.detail || response.statusText}`);
+      }
+
+      const bot = await response.json() as RecallBot;
+      logger.info(`Created Recall bot: ${bot.id}`);
+      return bot;
+    } catch (error) {
+      logger.error('Error creating Recall bot:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Get bot status
+   * Returns null if bot no longer exists (404) or on certain errors
+   */
+  async getBotStatus(botId: string): Promise<RecallBot | null> {
+    try {
+      const response = await fetch(`${this.baseUrl}/bot/${botId}/`, {
+        method: 'GET',
+        headers: this.headers,
+      });
+
+      // Handle bot not found - return null instead of throwing
+      if (response.status === 404) {
+        logger.info(`Bot ${botId} not found on Recall (may have been deleted or expired)`);
+        return null;
+      }
+
+      // Handle other 4xx errors gracefully
+      if (response.status >= 400 && response.status < 500) {
+        logger.warn(`Recall API returned ${response.status} for bot ${botId}`);
+        return null;
+      }
+
+      if (!response.ok) {
+        throw new Error(`Failed to get bot status: ${response.statusText}`);
+      }
+
+      return await response.json() as RecallBot;
+    } catch (error) {
+      logger.error(`Error getting bot status for ${botId}:`, error);
+      // Don't throw - return null to indicate bot is unavailable
+      return null;
+    }
+  }
+
+  /**
+   * Get bot transcript
+   */
+  async getTranscript(botId: string): Promise<TranscriptSegment[]> {
+    try {
+      logger.info(`[RECALL API] Fetching transcript for bot ${botId}`);
+      
+      const response = await fetch(`${this.baseUrl}/bot/${botId}/transcript/`, {
+        method: 'GET',
+        headers: this.headers,
+      });
+
+      // Handle specific error cases
+      if (!response.ok) {
+        const errorBody = await response.text();
+        logger.warn(`[RECALL API] Transcript not available`, {
+          botId,
+          status: response.status,
+          statusText: response.statusText,
+          errorBody,
+        });
+        
+        // 400 usually means transcript isn't ready yet - return empty array
+        if (response.status === 400 || response.status === 404) {
+          logger.info(`[RECALL API] Transcript not ready yet for bot ${botId} (${response.status})`);
+          return [];
+        }
+        
+        throw new Error(`Failed to get transcript: ${response.status} ${response.statusText}`);
+      }
+
+      const transcript = await response.json() as TranscriptSegment[];
+      
+      logger.info(`[RECALL API] Transcript fetched successfully`, {
+        botId,
+        segmentCount: transcript.length,
+        responseSize: JSON.stringify(transcript).length,
+      });
+
+      return transcript;
+    } catch (error) {
+      logger.error(`[RECALL API] Error getting transcript for ${botId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Get bot transcript with retry logic
+   * 
+   * @param botId - Recall bot ID
+   * @param maxRetries - Number of retries (default: 1)
+   * @param delayMs - Delay between retries in milliseconds (default: 2000)
+   */
+  async getTranscriptWithRetry(
+    botId: string, 
+    maxRetries: number = 1,
+    delayMs: number = 2000
+  ): Promise<TranscriptSegment[]> {
+    let lastError: Error | null = null;
+    
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        if (attempt > 0) {
+          logger.info(`[RECALL API] Retry attempt ${attempt}/${maxRetries} for transcript`, { botId });
+          await this.delay(delayMs);
+        }
+        
+        const transcript = await this.getTranscript(botId);
+        return transcript;
+        
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error(String(error));
+        logger.warn(`[RECALL API] Transcript fetch attempt ${attempt + 1} failed`, {
+          botId,
+          error: lastError.message,
+          willRetry: attempt < maxRetries,
+        });
+      }
+    }
+    
+    logger.error(`[RECALL API] All transcript fetch attempts failed`, {
+      botId,
+      totalAttempts: maxRetries + 1,
+      lastError: lastError?.message,
+    });
+    
+    throw lastError || new Error('Failed to fetch transcript after retries');
+  }
+
+  /**
+   * Helper: Delay execution
+   */
+  private delay(ms: number): Promise<void> {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  /**
+   * Process raw transcript into a structured format
+   */
+  processTranscript(rawTranscript: TranscriptSegment[]): ProcessedTranscript {
+    const speakers = new Set<string>();
+    const segments: ProcessedTranscript['segments'] = [];
+    let fullText = '';
+
+    for (const segment of rawTranscript) {
+      speakers.add(segment.speaker);
+      
+      const text = segment.words.map(w => w.text).join(' ');
+      const startTime = segment.words[0]?.start_time || 0;
+      const endTime = segment.words[segment.words.length - 1]?.end_time || 0;
+
+      segments.push({
+        speaker: segment.speaker,
+        text,
+        startTime,
+        endTime,
+      });
+
+      fullText += `${segment.speaker}: ${text}\n`;
+    }
+
+    return {
+      fullText: fullText.trim(),
+      segments,
+      speakers: Array.from(speakers),
+    };
+  }
+
+  /**
+   * Remove bot from meeting
+   */
+  async removeBot(botId: string): Promise<void> {
+    try {
+      const response = await fetch(`${this.baseUrl}/bot/${botId}/leave_call/`, {
+        method: 'POST',
+        headers: this.headers,
+      });
+
+      if (!response.ok) {
+        throw new Error(`Failed to remove bot: ${response.statusText}`);
+      }
+
+      logger.info(`Removed bot ${botId} from meeting`);
+    } catch (error) {
+      logger.error(`Error removing bot ${botId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Create async transcription for a recording
+   * Called when recording.done webhook is received
+   * 
+   * @param recordingId - The recording ID from Recall
+   * @returns The transcript job response
+   */
+  async createAsyncTranscript(recordingId: string): Promise<TranscriptArtifact> {
+    try {
+      logger.info(`[ASYNC-TRANSCRIPT] Creating async transcription job`, { recordingId });
+
+      const response = await fetch(`${this.baseUrl}/recording/${recordingId}/create_transcript/`, {
+        method: 'POST',
+        headers: this.headers,
+        body: JSON.stringify({
+          provider: {
+            recallai_async: {
+              language: 'auto'
+            }
+          },
+          diarization: {
+            use_separate_streams_when_available: true
+          }
+        }),
+      });
+
+      if (!response.ok) {
+        const errorBody = await response.text();
+        logger.error(`[ASYNC-TRANSCRIPT] Failed to create transcript job`, {
+          recordingId,
+          status: response.status,
+          error: errorBody,
+        });
+        throw new Error(`Failed to create async transcript: ${response.status} ${response.statusText}`);
+      }
+
+      const result = await response.json() as TranscriptArtifact;
+      logger.info(`[ASYNC-TRANSCRIPT] Transcript job created successfully`, {
+        recordingId,
+        transcriptId: result.id,
+        statusCode: result.status.code,
+        recordingRef: result.recording.id,
+      });
+
+      return result;
+    } catch (error) {
+      logger.error(`[ASYNC-TRANSCRIPT] Error creating async transcript`, {
+        recordingId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    }
+  }
+
+  /**
+   * Fetch transcript details by transcript ID
+   * Called when transcript.done webhook is received
+   * 
+   * @param transcriptId - The transcript ID from Recall
+   */
+  async getTranscriptById(transcriptId: string): Promise<TranscriptArtifact> {
+    try {
+      logger.info(`[TRANSCRIPT-FETCH] Fetching transcript details`, { transcriptId });
+
+      const response = await fetch(`${this.baseUrl}/transcript/${transcriptId}/`, {
+        method: 'GET',
+        headers: this.headers,
+      });
+
+      if (!response.ok) {
+        const errorBody = await response.text();
+        logger.error(`[TRANSCRIPT-FETCH] Failed to get transcript`, {
+          transcriptId,
+          status: response.status,
+          error: errorBody,
+        });
+        throw new Error(`Failed to get transcript: ${response.status} ${response.statusText}`);
+      }
+
+      const result = await response.json() as TranscriptArtifact;
+      logger.info(`[TRANSCRIPT-FETCH] Transcript details fetched`, {
+        transcriptId,
+        statusCode: result.status.code,
+        hasDownloadUrl: !!result.data.download_url,
+      });
+
+      return result;
+    } catch (error) {
+      logger.error(`[TRANSCRIPT-FETCH] Error fetching transcript details`, {
+        transcriptId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    }
+  }
+
+  /**
+   * Download transcript JSON from the provided URL
+   * Returns the raw async transcript parts (new format with participant/words)
+   * 
+   * @param downloadUrl - The URL to download transcript from
+   */
+  async downloadTranscriptFromUrl(downloadUrl: string): Promise<AsyncTranscriptPart[]> {
+    try {
+      logger.info(`[TRANSCRIPT-DOWNLOAD] Downloading transcript from URL`);
+
+      const response = await fetch(downloadUrl, {
+        method: 'GET',
+      });
+
+      if (!response.ok) {
+        throw new Error(`Failed to download transcript: ${response.status} ${response.statusText}`);
+      }
+
+      const transcript = await response.json() as AsyncTranscriptPart[];
+      logger.info(`[TRANSCRIPT-DOWNLOAD] Transcript downloaded successfully`, {
+        partCount: transcript.length,
+      });
+
+      return transcript;
+    } catch (error) {
+      logger.error(`[TRANSCRIPT-DOWNLOAD] Error downloading transcript`, {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    }
+  }
+
+  /**
+   * Retrieve recording artifact to get transcript download_url via media_shortcuts
+   * This is the approach used in Recall's official sample app
+   * 
+   * @param recordingId - The recording ID from Recall
+   */
+  async getRecordingArtifact(recordingId: string): Promise<RecordingArtifact> {
+    try {
+      logger.info(`[RECORDING-ARTIFACT] Fetching recording artifact`, { recordingId });
+
+      const response = await fetch(`${this.baseUrl}/recording/${recordingId}/`, {
+        method: 'GET',
+        headers: this.headers,
+      });
+
+      if (!response.ok) {
+        const errorBody = await response.text();
+        logger.error(`[RECORDING-ARTIFACT] Failed to get recording`, {
+          recordingId,
+          status: response.status,
+          error: errorBody,
+        });
+        throw new Error(`Failed to get recording: ${response.status} ${response.statusText}`);
+      }
+
+      const result = await response.json() as RecordingArtifact;
+      logger.info(`[RECORDING-ARTIFACT] Recording artifact fetched`, {
+        recordingId,
+        statusCode: result.status.code,
+        hasTranscript: !!result.media_shortcuts?.transcript,
+        hasDownloadUrl: !!result.media_shortcuts?.transcript?.data?.download_url,
+      });
+
+      return result;
+    } catch (error) {
+      logger.error(`[RECORDING-ARTIFACT] Error fetching recording artifact`, {
+        recordingId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    }
+  }
+
+  /**
+   * Process async transcript parts into our structured format
+   * Handles the new format from Recall's async transcription flow:
+   * { participant: { name, id }, words: [{ text, start_timestamp, end_timestamp }] }
+   * 
+   * Merges consecutive parts from the same speaker (like the sample app)
+   */
+  processAsyncTranscript(parts: AsyncTranscriptPart[]): ProcessedTranscript {
+    const speakers = new Set<string>();
+    const segments: ProcessedTranscript['segments'] = [];
+    let fullText = '';
+
+    // Merge consecutive parts from the same speaker (matches sample app logic)
+    const merged: AsyncTranscriptPart[] = [];
+    for (const part of parts) {
+      const speakerName = part.participant?.name;
+      const words = Array.isArray(part.words) ? part.words : [];
+      if (!speakerName || words.length === 0) continue;
+
+      const key = part.participant.id ?? speakerName;
+      const last = merged[merged.length - 1];
+      const lastKey = last ? (last.participant.id ?? last.participant.name) : null;
+
+      if (last && key === lastKey) {
+        last.words.push(...words);
+      } else {
+        merged.push({ ...part, words: [...words] });
+      }
+    }
+
+    for (const part of merged) {
+      const speakerName = part.participant?.name || `Speaker ${part.participant?.id || 'Unknown'}`;
+      speakers.add(speakerName);
+
+      const text = part.words.map(w => w.text).join(' ').trim();
+      if (!text) continue;
+
+      // Extract timestamps from first/last words
+      const firstWord = part.words.find(w => w.start_timestamp);
+      const lastWord = [...part.words].reverse().find(w => w.end_timestamp);
+      const startTime = firstWord?.start_timestamp?.relative ?? 0;
+      const endTime = lastWord?.end_timestamp?.relative ?? 0;
+
+      segments.push({
+        speaker: speakerName,
+        text,
+        startTime,
+        endTime,
+      });
+
+      fullText += `${speakerName}: ${text}\n`;
+    }
+
+    logger.info(`[PROCESS-ASYNC-TRANSCRIPT] Processed async transcript`, {
+      inputParts: parts.length,
+      mergedSegments: segments.length,
+      speakerCount: speakers.size,
+      fullTextLength: fullText.length,
+    });
+
+    return {
+      fullText: fullText.trim(),
+      segments,
+      speakers: Array.from(speakers),
+    };
+  }
+
+  /**
+   * Verify webhook signature using Svix format
+   * Recall.ai uses Svix for webhook delivery
+   */
+  verifyWebhookSignature(payload: string, headers: Record<string, string>): boolean {
+    try {
+      const secret = config.recall.webhookSecret;
+      const msgId = headers['svix-id'] || headers['webhook-id'];
+      const msgTimestamp = headers['svix-timestamp'] || headers['webhook-timestamp'];
+      const msgSignature = headers['svix-signature'] || headers['webhook-signature'];
+
+      if (!secret || !msgId || !msgTimestamp || !msgSignature) {
+        logger.warn('Missing webhook verification headers', { msgId, msgTimestamp, hasSignature: !!msgSignature });
+        return false;
+      }
+
+      // Handle both whsec_ prefixed and non-prefixed secrets
+      const prefix = 'whsec_';
+      const base64Part = secret.startsWith(prefix) ? secret.slice(prefix.length) : secret;
+      const key = Buffer.from(base64Part, 'base64');
+
+      // Create the expected signature using Svix format
+      const toSign = `${msgId}.${msgTimestamp}.${payload}`;
+      const expectedSig = crypto
+        .createHmac('sha256', key)
+        .update(toSign)
+        .digest('base64');
+
+      // Compare signatures - Svix sends multiple signatures separated by space
+      const passedSigs = msgSignature.split(' ');
+      for (const versionedSig of passedSigs) {
+        const [version, signature] = versionedSig.split(',');
+        if (version !== 'v1') {
+          continue;
+        }
+        try {
+          const sigBytes = Buffer.from(signature, 'base64');
+          const expectedSigBytes = Buffer.from(expectedSig, 'base64');
+          if (sigBytes.length === expectedSigBytes.length &&
+              crypto.timingSafeEqual(sigBytes, expectedSigBytes)) {
+            return true;
+          }
+        } catch (e) {
+          // Continue to next signature if this one fails
+          continue;
+        }
+      }
+
+      logger.warn('No matching webhook signature found');
+      return false;
+    } catch (error) {
+      logger.error('Error verifying webhook signature:', error);
+      return false;
+    }
+  }
+}
+
+export const recallService = new RecallService();

@@ -1,0 +1,142 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 210 10% 94%;
+    --foreground: 200 38% 18%;
+    --card: 0 0% 100%;
+    --card-foreground: 200 38% 18%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 200 38% 18%;
+    --primary: 198 23% 76%;
+    --primary-foreground: 200 38% 18%;
+    --secondary: 199 33% 87%;
+    --secondary-foreground: 200 38% 18%;
+    --muted: 201 25% 91%;
+    --muted-foreground: 200 15% 50%;
+    --accent: 199 30% 81%;
+    --accent-foreground: 200 38% 18%;
+    --destructive: 0 65% 55%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 199 33% 87%;
+    --input: 199 33% 87%;
+    --ring: 198 23% 76%;
+    --radius: 1rem;
+  }
+
+  .dark {
+    --background: 205 35% 13%;
+    --foreground: 201 25% 91%;
+    --card: 205 30% 16%;
+    --card-foreground: 201 25% 91%;
+    --popover: 205 30% 16%;
+    --popover-foreground: 201 25% 91%;
+    --primary: 198 28% 72%;
+    --primary-foreground: 205 35% 13%;
+    --secondary: 205 22% 22%;
+    --secondary-foreground: 199 33% 87%;
+    --muted: 205 28% 18%;
+    --muted-foreground: 200 15% 62%;
+    --accent: 199 25% 68%;
+    --accent-foreground: 205 35% 13%;
+    --destructive: 0 55% 45%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 205 20% 24%;
+    --input: 205 20% 24%;
+    --ring: 198 23% 72%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-feature-settings: "rlig" 1, "calt" 1;
+  }
+}
+
+@layer components {
+  .glass-panel {
+    @apply backdrop-blur-sm bg-white/90 dark:bg-card/80 border border-border/50 shadow-md;
+    will-change: transform, opacity;
+    transform: translateZ(0);
+  }
+
+  .glass-sidebar {
+    @apply backdrop-blur-md bg-white/95 dark:bg-[#1a2b3a]/95 border-r border-border/50;
+    will-change: width;
+    transform: translateZ(0);
+  }
+
+  .glow-effect {
+    @apply relative;
+    will-change: transform;
+  }
+
+  .glow-effect::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 1rem;
+    background: linear-gradient(to right, rgba(177, 200, 210, 0.15), rgba(190, 214, 225, 0.15));
+    opacity: 0;
+    transition: opacity 0.15s ease;
+    will-change: opacity;
+  }
+
+  .glow-effect:hover::before {
+    opacity: 1;
+  }
+
+  .animated-gradient {
+    background: linear-gradient(
+      135deg,
+      #8aacb9,
+      #b1c8d2,
+      #bed6e1,
+      #b1c8d2,
+      #8aacb9
+    );
+    background-size: 300% 300%;
+    animation: gradient-shift 3s ease infinite;
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+    will-change: background-position;
+  }
+
+  @keyframes gradient-shift {
+    0%, 100% {
+      background-position: 0% 50%;
+    }
+    50% {
+      background-position: 100% 50%;
+    }
+  }
+}
+
+.animated-bg {
+  background: radial-gradient(circle at 30% 60%, rgba(177, 200, 210, 0.08) 0%, transparent 50%),
+              radial-gradient(circle at 70% 30%, rgba(190, 214, 225, 0.06) 0%, transparent 50%);
+  animation: pulse-ambient 8s ease-in-out infinite;
+  will-change: opacity;
+  transform: translateZ(0);
+}
+
+.dark .animated-bg {
+  background: radial-gradient(circle at 30% 60%, rgba(177, 200, 210, 0.04) 0%, transparent 50%),
+              radial-gradient(circle at 70% 30%, rgba(190, 214, 225, 0.03) 0%, transparent 50%);
+}
+
+@keyframes pulse-ambient {
+  0%, 100% {
+    opacity: 0.6;
+  }
+  50% {
+    opacity: 1;
+  }
+}

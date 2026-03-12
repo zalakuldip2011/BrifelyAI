@@ -1,0 +1,834 @@
+import { Request, Response, NextFunction } from 'express';
+import { recallService } from '../services/recall.service';
+import { meetingService } from '../services/meeting.service';
+import { processingService } from '../services/processing.service';
+import { successResponse, errorResponse } from '../utils/response';
+import logger from '../config/logger';
+import config from '../config';
+
+/**
+ * Recall webhook event structure
+ * Events: bot.status_change, recording.done, transcript.done, transcript.failed, etc.
+ */
+interface RecallWebhookEvent {
+  event: string;
+  data: {
+    bot_id?: string;
+    bot?: {
+      id: string;
+      metadata?: Record<string, unknown>;
+    };
+    // recording.done payload: data.recording.id (nested)
+    recording?: { id: string };
+    // transcript.done payload: data.transcript.id (nested)
+    transcript?: { id: string; download_url?: string };
+    // Legacy flat fallbacks (kept for backward compatibility)
+    recording_id?: string;
+    transcript_id?: string;
+    // Legacy transcript segments array (transcript.ready event)
+    transcript_segments?: Array<{
+      speaker: string;
+      speaker_id: number;
+      words: Array<{
+        text: string;
+        start_time: number;
+        end_time: number;
+        confidence: number;
+      }>;
+    }>;
+    download_url?: string;
+    video_url?: string;
+    status?: {
+      code: string;
+      sub_code?: string;
+      message?: string;
+    };
+    recording_info?: {
+      duration?: number;
+    };
+    data?: {
+      code: string;
+      sub_code?: string;
+      updated_at?: string;
+    };
+  };
+}
+
+// Track in-progress operations to prevent duplicates
+const transcriptFetchInProgress = new Set<string>();
+const transcriptCreationInProgress = new Set<string>();
+
+/**
+ * Handle Recall.ai webhook events
+ * 
+ * IMPORTANT: This endpoint returns 200 OK immediately after basic validation
+ * and processes transcript fetch asynchronously to avoid webhook timeout.
+ * 
+ * Async flow:
+ * - recording.done → createAsyncTranscript → status = PROCESSING
+ * - transcript.done → download transcript → store → status = TRANSCRIBED → AI pipeline
+ * - transcript.failed → fallback legacy fetch or FAILED
+ */
+export const handleRecallWebhook = async (
+  req: Request,
+  res: Response,
+  _next: NextFunction
+) => {
+  const startTime = Date.now();
+  
+  try {
+    // === STEP 1: Log entire incoming webhook for debugging ===
+    logger.info('=== RECALL WEBHOOK RECEIVED ===', {
+      timestamp: new Date().toISOString(),
+      headers: {
+        'svix-id': req.headers['svix-id'] || req.headers['webhook-id'],
+        'svix-timestamp': req.headers['svix-timestamp'] || req.headers['webhook-timestamp'],
+        'content-type': req.headers['content-type'],
+      },
+      body: JSON.stringify(req.body, null, 2),
+    });
+
+    // === STEP 2: Verify webhook signature if configured ===
+    const svixSignature = (req.headers['svix-signature'] || req.headers['webhook-signature']) as string;
+    const svixId = (req.headers['svix-id'] || req.headers['webhook-id']) as string;
+    const svixTimestamp = (req.headers['svix-timestamp'] || req.headers['webhook-timestamp']) as string;
+    
+    if (config.recall.webhookSecret && svixSignature) {
+      // Use raw body for signature verification (Svix signs the exact raw bytes)
+      // JSON.stringify(req.body) may produce different ordering/whitespace
+      const payload = (req as any).rawBody || JSON.stringify(req.body);
+      const headers = {
+        'svix-id': svixId,
+        'svix-timestamp': svixTimestamp,
+        'svix-signature': svixSignature,
+      };
+      const isValid = recallService.verifyWebhookSignature(payload, headers);
+      if (!isValid) {
+        logger.warn('[WEBHOOK] Invalid signature - rejecting', { svixId, svixTimestamp });
+        return errorResponse(res, 'Invalid signature', 401);
+      }
+      logger.info('[WEBHOOK] Signature verified successfully');
+    }
+
+    // === STEP 3: Parse event and extract bot_id ===
+    const event = req.body as RecallWebhookEvent;
+    const eventType = event.event;
+    
+    // Bot ID can be in different locations depending on event type
+    const botId = event.data?.bot_id || event.data?.bot?.id;
+    
+    if (!botId) {
+      logger.warn('[WEBHOOK] No bot_id found in webhook payload', { eventType });
+      return successResponse(res, null, 'Webhook received - no bot_id');
+    }
+
+    logger.info(`[WEBHOOK] Processing event`, {
+      eventType,
+      botId,
+      statusCode: event.data?.status?.code || event.data?.data?.code,
+    });
+
+    // === STEP 4: Return 200 OK immediately - process async ===
+    // This prevents webhook timeout (15 second limit)
+    res.status(200).json({ 
+      success: true, 
+      message: 'Webhook received', 
+      eventType,
+      botId,
+    });
+
+    // === STEP 5: Process event asynchronously ===
+    setImmediate(async () => {
+      try {
+        await processWebhookEvent(eventType, botId, event.data);
+        logger.info(`[WEBHOOK] Event processed successfully`, {
+          eventType,
+          botId,
+          processingTime: `${Date.now() - startTime}ms`,
+        });
+      } catch (error) {
+        logger.error(`[WEBHOOK] Async processing failed`, {
+          eventType,
+          botId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    });
+
+    return; // Explicitly return after sending response
+
+  } catch (error) {
+    logger.error('[WEBHOOK] Error handling webhook', {
+      error: error instanceof Error ? error.message : String(error),
+      stack: error instanceof Error ? error.stack : undefined,
+    });
+    // Always return 200 to prevent webhook retries
+    return successResponse(res, null, 'Webhook received with error');
+  }
+};
+
+/**
+ * Process webhook event asynchronously
+ * 
+ * Async flow: recording.done → transcript.done → AI processing
+ */
+async function processWebhookEvent(
+  eventType: string,
+  botId: string,
+  data: RecallWebhookEvent['data']
+): Promise<void> {
+  
+  // Find meeting by bot ID
+  const meeting = await meetingService.getByBotId(botId);
+  
+  if (!meeting) {
+    logger.warn(`[WEBHOOK] No meeting found for bot_id=${botId}`, {
+      eventType,
+      suggestion: 'Webhook may have arrived before meeting was created in DB',
+    });
+    return;
+  }
+
+  logger.info(`[WEBHOOK] Found meeting`, {
+    meetingId: meeting.id,
+    currentStatus: meeting.status,
+    eventType,
+    botId,
+  });
+
+  switch (eventType) {
+    // ============================================
+    // TRANSCRIPT.DONE - Fetch transcript from download URL (Async transcription complete)
+    // ============================================
+    case 'transcript.done':
+      await handleTranscriptDone(meeting.id, botId, data, meeting.status);
+      break;
+
+    // ============================================
+    // TRANSCRIPT.FAILED - Handle transcription failure
+    // ============================================
+    case 'transcript.failed':
+      await handleTranscriptFailed(meeting.id, botId, data);
+      break;
+
+    // ============================================
+    // RECORDING.DONE - Trigger async transcription
+    // ============================================
+    case 'recording.done':
+      await handleRecordingDone(meeting.id, botId, data);
+      break;
+
+    // ============================================
+    // BOT STATUS CHANGES - Update meeting status
+    // ============================================
+    case 'bot.status_change':
+    case 'bot.joining_call':
+    case 'bot.in_waiting_room':
+    case 'bot.in_call_not_recording':
+    case 'bot.in_call_recording':
+    case 'bot.call_ended':
+      await handleBotStatusChange(meeting.id, botId, data);
+      break;
+
+    // ============================================
+    // RECORDING.READY - Update video URL only (legacy)
+    // ============================================
+    case 'recording.ready':
+    case 'bot.recording_done':
+      await handleRecordingReady(meeting.id, data);
+      break;
+
+    // ============================================
+    // BOT.DONE - Bot fully finished
+    // ============================================
+    case 'bot.done':
+      logger.info(`[WEBHOOK] Bot done event received`, {
+        meetingId: meeting.id,
+        botId,
+        note: 'Meeting completed, waiting for transcript',
+      });
+      // Update status to COMPLETED if not already in a later state
+      if (!['COMPLETED', 'PROCESSING', 'TRANSCRIBED', 'PROCESSED'].includes(meeting.status)) {
+        await meetingService.updateStatus(meeting.id, 'COMPLETED');
+        logger.info(`[STATUS] Meeting marked as COMPLETED (bot exited)`, {
+          meetingId: meeting.id,
+          transition: `${meeting.status} → COMPLETED`,
+        });
+      }
+      break;
+
+    // ============================================
+    // BOT.FATAL - Bot encountered error
+    // ============================================
+    case 'bot.fatal':
+      logger.error(`[WEBHOOK] Bot fatal error`, {
+        meetingId: meeting.id,
+        botId,
+        subCode: data?.status?.sub_code || data?.data?.sub_code,
+      });
+      await meetingService.updateStatus(meeting.id, 'FAILED');
+      break;
+
+    default:
+      logger.info(`[WEBHOOK] Unhandled event type: ${eventType}`, { botId });
+  }
+}
+
+/**
+ * Handle bot status change events
+ * Updates meeting status based on bot status
+ * 
+ * CRITICAL: When status code is "done", meeting is marked as completed
+ * Handles various sub_codes for automatic leave scenarios
+ */
+async function handleBotStatusChange(
+  meetingId: string,
+  botId: string,
+  data: RecallWebhookEvent['data']
+): Promise<void> {
+  const statusCode = data?.status?.code || data?.data?.code;
+  const subCode = data?.status?.sub_code || data?.data?.sub_code;
+  
+  logger.info(`[STATUS] Bot status change`, {
+    meetingId,
+    botId,
+    statusCode,
+    subCode,
+  });
+
+  // Get current meeting status for idempotency check
+  const currentMeeting = await meetingService.getByBotId(botId);
+  const currentStatus = currentMeeting?.status;
+
+  switch (statusCode) {
+    case 'joining_call':
+    case 'in_waiting_room':
+    case 'in_call_not_recording':
+      // Only update to PENDING if not already in a later state
+      if (currentStatus === 'PENDING' || !currentStatus) {
+        await meetingService.updateStatus(meetingId, 'PENDING');
+      }
+      break;
+      
+    case 'in_call_recording':
+      await meetingService.updateStatus(meetingId, 'RECORDING');
+      logger.info(`[STATUS] 📹 Meeting is now RECORDING`, { meetingId });
+      break;
+      
+    case 'call_ended':
+      logger.info(`[STATUS] Call ended - waiting for recording.done event`, { meetingId });
+      break;
+      
+    case 'done':
+      // BOT STATUS "done" - Meeting has ended
+      // Handle various sub_codes that indicate bot left
+      await handleBotDone(meetingId, botId, subCode, currentStatus);
+      break;
+      
+    case 'fatal':
+      await meetingService.updateStatus(meetingId, 'FAILED');
+      logger.error(`[STATUS] ❌ Bot encountered fatal error`, { 
+        meetingId, 
+        botId,
+        subCode,
+      });
+      break;
+      
+    default:
+      logger.info(`[STATUS] Unhandled status code: ${statusCode}`, { meetingId });
+  }
+}
+
+/**
+ * Handle bot "done" status
+ * Ensures meeting is properly marked as completed
+ * Handles various automatic_leave sub_codes
+ * 
+ * Sub-codes handled:
+ * - timeout_exceeded_waiting_room
+ * - call_ended_by_platform_waiting_room_timeout  
+ * - timeout_exceeded_silence
+ * - recording_permission_denied
+ * - everyone_left
+ * - only_bots_remaining
+ * - noone_joined
+ * - (and more)
+ */
+async function handleBotDone(
+  meetingId: string,
+  botId: string,
+  subCode: string | undefined,
+  currentStatus: string | undefined
+): Promise<void> {
+  // === IDEMPOTENCY: Skip if already processed ===
+  const alreadyProcessed = ['COMPLETED', 'TRANSCRIBED', 'PROCESSING', 'PROCESSED'].includes(currentStatus || '');
+  
+  if (alreadyProcessed) {
+    logger.info(`[BOT-DONE] Meeting already processed, skipping status update`, {
+      meetingId,
+      botId,
+      currentStatus,
+      subCode,
+    });
+    return;
+  }
+
+  // Log detailed info for debugging
+  logger.info(`[BOT-DONE] ✅ Bot finished - Meeting completing`, {
+    meetingId,
+    botId,
+    subCode,
+    previousStatus: currentStatus,
+    transition: `${currentStatus || 'unknown'} → completed`,
+  });
+
+  // Handle specific sub_codes with appropriate logging
+  switch (subCode) {
+    case 'timeout_exceeded_waiting_room':
+    case 'call_ended_by_platform_waiting_room_timeout':
+      logger.info(`[BOT-DONE] Bot left: Stuck in waiting room`, { meetingId, subCode });
+      break;
+      
+    case 'timeout_exceeded_silence':
+      logger.info(`[BOT-DONE] Bot left: Meeting went silent`, { meetingId, subCode });
+      break;
+      
+    case 'recording_permission_denied':
+      logger.warn(`[BOT-DONE] Bot left: Recording permission denied`, { meetingId, subCode });
+      break;
+      
+    case 'everyone_left':
+    case 'everyone_left_timeout':
+      logger.info(`[BOT-DONE] Bot left: Everyone left the meeting`, { meetingId, subCode });
+      break;
+      
+    case 'only_bots_remaining':
+    case 'only_bots_remaining_timeout':
+      logger.info(`[BOT-DONE] Bot left: Only bots remaining`, { meetingId, subCode });
+      break;
+      
+    case 'noone_joined':
+    case 'noone_joined_timeout':
+      logger.info(`[BOT-DONE] Bot left: No one joined the meeting`, { meetingId, subCode });
+      break;
+      
+    case 'in_call_not_recording_timeout':
+      logger.info(`[BOT-DONE] Bot left: In call but never started recording`, { meetingId, subCode });
+      break;
+      
+    case 'call_ended':
+    case 'meeting_ended':
+      logger.info(`[BOT-DONE] Bot left: Meeting ended normally`, { meetingId, subCode });
+      break;
+      
+    default:
+      logger.info(`[BOT-DONE] Bot left with sub_code: ${subCode || 'none'}`, { meetingId, botId });
+  }
+
+  // === SAFETY CHECK: Force update if meeting is stuck as "live" (PENDING/RECORDING) ===
+  if (currentStatus === 'PENDING' || currentStatus === 'RECORDING') {
+    // Mark as COMPLETED so user sees meeting is done, not "pending"
+    // The recording.done webhook will handle transcription trigger
+    await meetingService.updateStatus(meetingId, 'COMPLETED');
+    logger.info(`[BOT-DONE] 🔧 Meeting marked as COMPLETED (bot exited)`, {
+      meetingId,
+      botId,
+      previousStatus: currentStatus,
+      newStatus: 'COMPLETED',
+      note: 'Awaiting recording.done webhook for transcript',
+    });
+  }
+
+  // === FAILSAFE: If sub_code indicates no recording was made, mark FAILED ===
+  const noRecordingSubCodes = [
+    'timeout_exceeded_waiting_room',
+    'call_ended_by_platform_waiting_room_timeout',
+    'recording_permission_denied',
+    'noone_joined',
+    'noone_joined_timeout',
+  ];
+  if (subCode && noRecordingSubCodes.includes(subCode)) {
+    logger.warn(`[BOT-DONE] ⚠️ Bot left without recording - marking as FAILED`, {
+      meetingId,
+      subCode,
+    });
+    await meetingService.updateStatus(meetingId, 'FAILED');
+  }
+}
+
+/**
+ * Handle recording.ready event
+ * Updates video URL and duration
+ * 
+ * Does NOT fetch transcript
+ */
+async function handleRecordingReady(
+  meetingId: string,
+  data: RecallWebhookEvent['data']
+): Promise<void> {
+  logger.info(`[RECORDING] Recording ready event`, { meetingId });
+
+  const updates: { videoUrl?: string; duration?: number } = {};
+  
+  if (data?.video_url) {
+    updates.videoUrl = data.video_url;
+    logger.info(`[RECORDING] Video URL received`, { meetingId, videoUrl: data.video_url });
+  }
+  
+  if (data?.recording_info?.duration) {
+    updates.duration = Math.round(data.recording_info.duration);
+    logger.info(`[RECORDING] Duration received`, { meetingId, duration: updates.duration });
+  }
+
+  if (Object.keys(updates).length > 0) {
+    await meetingService.update(meetingId, updates);
+    logger.info(`[RECORDING] Meeting updated with recording info`, { meetingId, updates });
+  }
+}
+
+/**
+ * Handle recording.done event
+ * Triggers async transcription
+ * 
+ * Flow: recording.done → create_transcript API → status = PROCESSING (transcribing)
+ */
+async function handleRecordingDone(
+  meetingId: string,
+  botId: string,
+  data: RecallWebhookEvent['data']
+): Promise<void> {
+  // Recall sends recording.done with nested data.recording.id (NOT flat recording_id)
+  const recordingId = data?.recording?.id || data?.recording_id;
+  
+  logger.info(`[RECORDING-DONE] Recording done event received`, {
+    meetingId,
+    botId,
+    recordingId,
+    rawRecordingObj: data?.recording,
+    transition: 'completed → transcribing',
+  });
+
+  if (!recordingId) {
+    logger.error(`[RECORDING-DONE] No recording id in webhook payload`, {
+      meetingId,
+      botId,
+      dataKeys: data ? Object.keys(data) : [],
+    });
+    return;
+  }
+
+  // === IDEMPOTENCY: Check if transcript creation already in progress ===
+  if (transcriptCreationInProgress.has(recordingId)) {
+    logger.warn(`[RECORDING-DONE] Transcript creation already in progress`, { recordingId, meetingId });
+    return;
+  }
+
+  try {
+    transcriptCreationInProgress.add(recordingId);
+    
+    // === TRIGGER ASYNC TRANSCRIPTION ===
+    logger.info(`[RECORDING-DONE] 🎙️ Triggering async transcription`, {
+      meetingId,
+      recordingId,
+    });
+    
+    const transcriptJob = await recallService.createAsyncTranscript(recordingId);
+    
+    // Update status to PROCESSING (transcribing)
+    await meetingService.updateStatus(meetingId, 'PROCESSING');
+    
+    logger.info(`[RECORDING-DONE] ✅ Async transcription started`, {
+      meetingId,
+      recordingId,
+      transcriptJobId: transcriptJob.id,
+      transition: 'completed → transcribing',
+    });
+
+    // Update video URL if present
+    if (data?.video_url) {
+      await meetingService.update(meetingId, { videoUrl: data.video_url });
+    }
+
+  } catch (error) {
+    logger.error(`[RECORDING-DONE] ❌ Failed to trigger async transcription`, {
+      meetingId,
+      recordingId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+
+    // === FALLBACK: Try legacy sync transcript fetch from bot endpoint ===
+    logger.info(`[RECORDING-DONE] 🔄 Attempting fallback: legacy transcript fetch via bot endpoint`, {
+      meetingId,
+      botId,
+    });
+    try {
+      const rawTranscript = await recallService.getTranscriptWithRetry(botId, 2, 3000);
+      if (rawTranscript && rawTranscript.length > 0) {
+        const processedTranscript = recallService.processTranscript(rawTranscript);
+        await meetingService.storeTranscriptWithTimestamp(meetingId, processedTranscript);
+        logger.info(`[RECORDING-DONE] ✅ Fallback transcript fetch succeeded`, {
+          meetingId,
+          segmentCount: processedTranscript.segments.length,
+        });
+        // Trigger AI processing
+        triggerAIProcessing(meetingId);
+      } else {
+        logger.warn(`[RECORDING-DONE] Fallback returned empty transcript`, { meetingId });
+        await meetingService.updateStatus(meetingId, 'FAILED');
+      }
+    } catch (fallbackError) {
+      logger.error(`[RECORDING-DONE] ❌ Fallback also failed - marking as FAILED`, {
+        meetingId,
+        error: fallbackError instanceof Error ? fallbackError.message : String(fallbackError),
+      });
+      await meetingService.updateStatus(meetingId, 'FAILED').catch(() => {});
+    }
+  } finally {
+    transcriptCreationInProgress.delete(recordingId);
+  }
+}
+
+/**
+ * Handle transcript.done event (Async transcription completed)
+ * Fetches transcript from download_url and stores it
+ * 
+ * Flow: transcript.done → fetch from download_url → store → status = TRANSCRIBED
+ */
+async function handleTranscriptDone(
+  meetingId: string,
+  botId: string,
+  data: RecallWebhookEvent['data'],
+  currentStatus: string
+): Promise<void> {
+  // Recall sends transcript.done with nested data.transcript.id (NOT flat transcript_id)
+  // The download_url may also be directly on data.transcript.download_url
+  const transcriptId = data?.transcript?.id || data?.transcript_id;
+  const directDownloadUrl = data?.transcript?.download_url || data?.download_url;
+  
+  logger.info(`[TRANSCRIPT-DONE] Transcript done event received`, {
+    meetingId,
+    botId,
+    transcriptId,
+    directDownloadUrl: !!directDownloadUrl,
+    currentStatus,
+    transition: 'transcribing → transcript_ready',
+  });
+
+  // === IDEMPOTENCY: Skip if already processed ===
+  if (currentStatus === 'TRANSCRIBED' || currentStatus === 'PROCESSED') {
+    logger.info(`[TRANSCRIPT-DONE] Transcript already processed, skipping`, {
+      meetingId,
+      currentStatus,
+    });
+    return;
+  }
+
+  if (!transcriptId) {
+    logger.error(`[TRANSCRIPT-DONE] No transcript id in webhook payload`, {
+      meetingId,
+      botId,
+      dataKeys: data ? Object.keys(data) : [],
+    });
+    return;
+  }
+
+  // === DUPLICATE CHECK ===
+  if (transcriptFetchInProgress.has(transcriptId)) {
+    logger.warn(`[TRANSCRIPT-DONE] Transcript fetch already in progress`, { transcriptId, meetingId });
+    return;
+  }
+
+  try {
+    transcriptFetchInProgress.add(transcriptId);
+
+    // === STEP 1: Get download_url ===
+    // Try multiple approaches like the sample app does:
+    // 1. Direct URL from webhook payload
+    // 2. Fetch transcript details via GET /transcript/{id}/
+    // 3. Fetch via recording artifact's media_shortcuts (sample app approach)
+    let downloadUrl = directDownloadUrl;
+    
+    if (!downloadUrl) {
+      logger.info(`[TRANSCRIPT-DONE] No direct download_url, fetching transcript details from API`, { transcriptId });
+      try {
+        const transcriptDetails = await recallService.getTranscriptById(transcriptId);
+        downloadUrl = transcriptDetails.data.download_url ?? undefined;
+      } catch (e) {
+        logger.warn(`[TRANSCRIPT-DONE] Failed to get transcript details`, { transcriptId, error: e instanceof Error ? e.message : String(e) });
+      }
+    }
+
+    // Approach 3: Via recording artifact (like the sample app does)
+    if (!downloadUrl) {
+      const recordingId = data?.recording?.id || data?.recording_id;
+      if (recordingId) {
+        logger.info(`[TRANSCRIPT-DONE] Trying via recording artifact media_shortcuts`, { recordingId });
+        try {
+          const recording = await recallService.getRecordingArtifact(recordingId);
+          downloadUrl = recording.media_shortcuts?.transcript?.data?.download_url ?? undefined;
+        } catch (e) {
+          logger.warn(`[TRANSCRIPT-DONE] Failed to get recording artifact`, { recordingId, error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+    }
+    
+    if (!downloadUrl) {
+      logger.error(`[TRANSCRIPT-DONE] No download_url available from any source`, {
+        meetingId,
+        transcriptId,
+      });
+      return;
+    }
+
+    // === STEP 2: Download transcript JSON (async format: TranscriptPart[]) ===
+    logger.info(`[TRANSCRIPT-DONE] Downloading transcript JSON`, { transcriptId, downloadUrl: downloadUrl.substring(0, 60) + '...' });
+    const rawTranscript = await recallService.downloadTranscriptFromUrl(downloadUrl);
+
+    if (!rawTranscript || rawTranscript.length === 0) {
+      logger.warn(`[TRANSCRIPT-DONE] Empty transcript downloaded`, { meetingId, transcriptId });
+    }
+
+    // === STEP 3: Process async transcript (new format with participant/words) and store ===
+    const processedTranscript = recallService.processAsyncTranscript(rawTranscript || []);
+    
+    logger.info(`[TRANSCRIPT-DONE] Transcript processed`, {
+      meetingId,
+      transcriptId,
+      fullTextLength: processedTranscript.fullText.length,
+      speakerCount: processedTranscript.speakers.length,
+      segmentCount: processedTranscript.segments.length,
+    });
+
+    await meetingService.storeTranscriptWithTimestamp(meetingId, processedTranscript);
+
+    logger.info(`[TRANSCRIPT-DONE] ✅ Transcript stored successfully`, {
+      meetingId,
+      transcriptId,
+      newStatus: 'TRANSCRIBED',
+      transition: 'transcribing → transcript_ready',
+    });
+
+    // === TRIGGER AI PROCESSING ===
+    triggerAIProcessing(meetingId);
+
+  } catch (error) {
+    logger.error(`[TRANSCRIPT-DONE] ❌ Failed to fetch/store transcript via async method`, {
+      meetingId,
+      transcriptId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+
+    // === FALLBACK: Try legacy sync transcript fetch from bot endpoint ===
+    logger.info(`[TRANSCRIPT-DONE] 🔄 Attempting fallback: legacy transcript fetch via bot endpoint`, {
+      meetingId,
+      botId,
+    });
+    try {
+      const fallbackTranscript = await recallService.getTranscriptWithRetry(botId, 2, 3000);
+      if (fallbackTranscript && fallbackTranscript.length > 0) {
+        const processedFallback = recallService.processTranscript(fallbackTranscript);
+        await meetingService.storeTranscriptWithTimestamp(meetingId, processedFallback);
+        logger.info(`[TRANSCRIPT-DONE] ✅ Fallback transcript fetch succeeded`, {
+          meetingId,
+          segmentCount: processedFallback.segments.length,
+        });
+        triggerAIProcessing(meetingId);
+      } else {
+        logger.warn(`[TRANSCRIPT-DONE] Fallback returned empty transcript`, { meetingId });
+        await meetingService.updateStatus(meetingId, 'FAILED').catch(() => {});
+      }
+    } catch (fallbackError) {
+      logger.error(`[TRANSCRIPT-DONE] ❌ Fallback also failed - marking as FAILED`, {
+        meetingId,
+        error: fallbackError instanceof Error ? fallbackError.message : String(fallbackError),
+      });
+      await meetingService.updateStatus(meetingId, 'FAILED').catch(() => {});
+    }
+    
+  } finally {
+    transcriptFetchInProgress.delete(transcriptId);
+  }
+}
+
+/**
+ * Handle transcript.failed event
+ * Attempts legacy transcript fetch as fallback before marking as FAILED
+ */
+async function handleTranscriptFailed(
+  meetingId: string,
+  botId: string,
+  data: RecallWebhookEvent['data']
+): Promise<void> {
+  const transcriptId = data?.transcript?.id || data?.transcript_id;
+  
+  logger.error(`[TRANSCRIPT-FAILED] ❌ Async transcription failed`, {
+    meetingId,
+    botId,
+    transcriptId,
+    status: data?.status,
+    transition: 'transcribing → transcript_failed',
+  });
+
+  // === FALLBACK: Try legacy sync transcript fetch from bot endpoint ===
+  logger.info(`[TRANSCRIPT-FAILED] 🔄 Attempting fallback: legacy transcript fetch via bot endpoint`, {
+    meetingId,
+    botId,
+  });
+  try {
+    const fallbackTranscript = await recallService.getTranscriptWithRetry(botId, 2, 3000);
+    if (fallbackTranscript && fallbackTranscript.length > 0) {
+      const processedFallback = recallService.processTranscript(fallbackTranscript);
+      await meetingService.storeTranscriptWithTimestamp(meetingId, processedFallback);
+      logger.info(`[TRANSCRIPT-FAILED] ✅ Fallback transcript fetch succeeded!`, {
+        meetingId,
+        segmentCount: processedFallback.segments.length,
+      });
+      triggerAIProcessing(meetingId);
+      return; // Don't mark as FAILED
+    }
+  } catch (fallbackError) {
+    logger.warn(`[TRANSCRIPT-FAILED] Fallback also failed`, {
+      meetingId,
+      error: fallbackError instanceof Error ? fallbackError.message : String(fallbackError),
+    });
+  }
+
+  // Update meeting status to FAILED
+  await meetingService.updateStatus(meetingId, 'FAILED');
+  logger.info(`[TRANSCRIPT-FAILED] Meeting status updated to FAILED`, { meetingId });
+}
+
+/**
+ * Trigger AI processing for a meeting asynchronously (fire-and-forget)
+ * Called after transcript is successfully stored
+ * 
+ * Uses processMeetingFromTranscript which reads the already-stored
+ * transcript from DB instead of re-fetching from Recall API
+ */
+function triggerAIProcessing(meetingId: string): void {
+  logger.info(`[AI-PROCESSING] 🧠 Triggering AI processing`, { meetingId });
+  
+  // Fire and forget - don't await
+  processingService.processMeetingFromTranscript(meetingId)
+    .then(result => {
+      if (result.success) {
+        logger.info(`[AI-PROCESSING] ✅ AI processing completed`, {
+          meetingId,
+          summary: result.summary?.substring(0, 100),
+          actionsCount: result.actionsCount,
+          decisionsCount: result.decisionsCount,
+        });
+      } else {
+        logger.error(`[AI-PROCESSING] ❌ AI processing failed`, {
+          meetingId,
+          error: result.error,
+        });
+      }
+    })
+    .catch(error => {
+      logger.error(`[AI-PROCESSING] ❌ AI processing threw error`, {
+        meetingId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+}
