@@ -73,6 +73,33 @@ export interface ComprehensiveAIOutput {
   sentiment: 'positive' | 'neutral' | 'negative';
 }
 
+// ── Meeting Context Interfaces ─────────────────────────────────────────────
+
+export interface MeetingContext {
+  agenda?: string[];
+  expectedOutcome?: string;
+  participantsContext?: Record<string, string>;  // name → role/title
+}
+
+export interface DetectedMeetingType {
+  meetingType: string;
+  confidence: number;
+  characteristics: string[];
+}
+
+export interface RiskItem {
+  risk: string;
+  severity: 'high' | 'medium' | 'low';
+  category: string;
+  context: string;
+}
+
+export interface OpenQuestion {
+  question: string;
+  raisedBy: string | null;
+  context: string;
+}
+
 // ── Retry helper ───────────────────────────────────────────────────────────
 
 async function withRetry<T>(
@@ -554,6 +581,369 @@ Respond with:
     });
 
     return analytics.sort((a, b) => b.talkTimeSeconds - a.talkTimeSeconds);
+  }
+
+  // ── Enhanced Analysis Methods ──────────────────────────────────────────────
+
+  /**
+   * Detect the type/category of meeting from transcript content.
+   * Returns: Sprint Planning, Daily Standup, Client Meeting, Sales Call,
+   * Engineering Discussion, Brainstorming, 1-on-1, Retrospective, General Meeting
+   */
+  async detectMeetingType(
+    transcript: ProcessedTranscript,
+  ): Promise<DetectedMeetingType> {
+    this.validateProvider();
+
+    const systemPrompt = `You are BrieflyAI — an expert at classifying meeting types from transcript content. Analyze the transcript and determine the meeting category.
+
+Meeting categories:
+- "Sprint Planning" — backlog grooming, story points, sprint goals
+- "Daily Standup" — quick status updates, blockers, what was done yesterday
+- "Retrospective" — what went well, what didn't, improvements
+- "Client Meeting" — external stakeholders, demos, requirements gathering
+- "Sales Call" — pricing, proposals, product demos for prospects
+- "Engineering Discussion" — architecture, code reviews, technical decisions
+- "Brainstorming" — idea generation, creative problem solving
+- "1-on-1" — manager-report, career discussions, feedback
+- "All Hands" — company-wide updates, announcements
+- "General Meeting" — doesn't fit other categories
+
+Always respond with valid JSON.`;
+
+    const userPrompt = `Classify this meeting transcript:
+
+${transcript.fullText.substring(0, 3000)}
+
+Respond with:
+{
+  "meetingType": "one of the categories above",
+  "confidence": 0.0-1.0,
+  "characteristics": ["2-3 key features that led to this classification"]
+}`;
+
+    const { content } = await chatCompletion(
+      [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      'detectMeetingType',
+      0.2,
+    );
+
+    const result = JSON.parse(content) as DetectedMeetingType;
+    logger.info('[AI] Meeting type detected', {
+      type: result.meetingType,
+      confidence: result.confidence,
+    });
+    return result;
+  }
+
+  /**
+   * Detect risks, blockers, and open questions from transcript.
+   * Optionally uses meeting context (agenda, type) to improve detection.
+   */
+  async detectRisksAndBlockers(
+    transcript: ProcessedTranscript,
+    meetingContext?: MeetingContext,
+    detectedType?: string,
+  ): Promise<{ risks: RiskItem[]; openQuestions: OpenQuestion[] }> {
+    this.validateProvider();
+
+    const contextSection = this.buildContextSection(meetingContext, detectedType);
+
+    const systemPrompt = `You are BrieflyAI's risk and blocker detection specialist. You identify risks, concerns, blockers, and unresolved questions from meeting discussions.
+
+Risk categories:
+- "technical" — system failures, tech debt, architecture issues
+- "timeline" — deadline risks, delays, capacity issues
+- "resource" — staffing, budget, tooling gaps
+- "dependency" — blocked by external teams, third-party issues
+- "quality" — testing gaps, regression risks, code quality
+- "business" — market risks, customer concerns, scope creep
+- "process" — workflow issues, communication gaps
+
+Always respond with valid JSON.`;
+
+    const userPrompt = `Analyze this meeting for risks, blockers, and unresolved questions.
+${contextSection}
+Meeting Transcript:
+${transcript.fullText}
+
+Respond with:
+{
+  "risks": [
+    {
+      "risk": "Clear description of the risk or blocker",
+      "severity": "high|medium|low",
+      "category": "one of the categories above",
+      "context": "Quote or reference from the transcript"
+    }
+  ],
+  "openQuestions": [
+    {
+      "question": "The unresolved question",
+      "raisedBy": "Speaker name or null",
+      "context": "Surrounding context"
+    }
+  ]
+}`;
+
+    const { content } = await chatCompletion(
+      [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      'detectRisksAndBlockers',
+      0.2,
+    );
+
+    const result = JSON.parse(content) as { risks: RiskItem[]; openQuestions: OpenQuestion[] };
+    logger.info('[AI] Risks and blockers detected', {
+      risksCount: result.risks?.length || 0,
+      openQuestionsCount: result.openQuestions?.length || 0,
+    });
+    return {
+      risks: result.risks || [],
+      openQuestions: result.openQuestions || [],
+    };
+  }
+
+  /**
+   * Generate context-aware meeting summary.
+   * Injects meeting type, agenda, and optionally RAG context for richer output.
+   */
+  async generateContextAwareSummary(
+    transcript: ProcessedTranscript,
+    meetingContext?: MeetingContext,
+    detectedType?: string,
+    projectContext?: string,
+  ): Promise<MeetingSummary> {
+    this.validateProvider();
+
+    const contextSection = this.buildContextSection(meetingContext, detectedType);
+    const ragSection = projectContext
+      ? `\n\nRelevant Project History (from previous meetings):\n${projectContext}\n`
+      : '';
+
+    const agendaInstruction = meetingContext?.agenda?.length
+      ? `\nIMPORTANT: Organize the summary around these agenda items. For each agenda item, note what was discussed on that topic and any outcomes. If an agenda item was not covered, note it as "Not discussed".`
+      : '';
+
+    const systemPrompt = `You are BrieflyAI — a senior meeting analyst who produces context-rich, structured summaries. Think step-by-step:
+1. Identify the meeting's core purpose and outcomes
+2. Extract the most important discussion points
+3. Flag any risks or concerns raised
+4. Highlight opportunities or positive developments
+${agendaInstruction}
+Always respond with valid JSON.`;
+
+    const userPrompt = `Analyze this meeting transcript and generate a comprehensive summary.
+${contextSection}${ragSection}
+Meeting Transcript:
+${transcript.fullText}
+
+Respond with this exact JSON:
+{
+  "executiveSummary": "2-4 sentence executive summary tailored to the meeting type",
+  "keyPoints": ["Key discussion points — organized by agenda if available"],
+  "risks": ["Risks or concerns identified"],
+  "opportunities": ["Opportunities identified"]
+}`;
+
+    const { content } = await chatCompletion(
+      [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      'generateContextAwareSummary',
+    );
+
+    const summary = JSON.parse(content) as MeetingSummary;
+    logger.info('[AI] Context-aware summary generated', {
+      keyPointsCount: summary.keyPoints?.length || 0,
+      risksCount: summary.risks?.length || 0,
+      hasAgenda: !!meetingContext?.agenda?.length,
+      detectedType,
+    });
+    return summary;
+  }
+
+  /**
+   * Extract action items with speaker context & meeting type awareness.
+   */
+  async extractContextAwareActionItems(
+    transcript: ProcessedTranscript,
+    meetingContext?: MeetingContext,
+    detectedType?: string,
+  ): Promise<ActionItem[]> {
+    this.validateProvider();
+
+    const contextSection = this.buildContextSection(meetingContext, detectedType);
+
+    const typeGuidance = this.getActionExtractionGuidance(detectedType);
+
+    const systemPrompt = `You are BrieflyAI's action-item extraction agent. You are exceptionally precise at detecting commitments and tasks from conversations.
+
+${typeGuidance}
+
+Your detection rules:
+- Explicit: "I will...", "We need to...", "Action: ...", "Let me...", "I'll take care of..."
+- Assigned: "Can you...", "Please...", "[Name], could you..."
+- Implicit: "That should be done by...", "We should look into..."
+- Deadlines: "by Friday", "next week", "end of sprint", "before the demo"
+
+For each action item assess priority:
+- HIGH: Blocking, deadline-critical, or explicitly urgent
+- MEDIUM: Important but not urgent
+- LOW: Nice-to-have, exploratory
+
+Always respond with valid JSON.`;
+
+    const userPrompt = `Extract ALL action items from this meeting transcript:
+${contextSection}
+${transcript.fullText}
+
+Respond with:
+{
+  "actionItems": [
+    {
+      "task": "Clear description of what needs to be done",
+      "owner": "Person responsible or null",
+      "deadline": "YYYY-MM-DD or descriptive like 'next week', or null",
+      "confidence": 0.0-1.0,
+      "context": "Brief surrounding context from discussion",
+      "priority": "high|medium|low"
+    }
+  ]
+}`;
+
+    const { content } = await chatCompletion(
+      [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      'extractContextAwareActionItems',
+      0.2,
+    );
+
+    const result = JSON.parse(content) as { actionItems: ActionItem[] };
+    logger.info('[AI] Context-aware action items extracted', {
+      count: result.actionItems?.length || 0,
+      detectedType,
+    });
+    return result.actionItems || [];
+  }
+
+  /**
+   * Detect decisions with meeting context awareness.
+   */
+  async detectContextAwareDecisions(
+    transcript: ProcessedTranscript,
+    meetingContext?: MeetingContext,
+    detectedType?: string,
+  ): Promise<Decision[]> {
+    this.validateProvider();
+
+    const contextSection = this.buildContextSection(meetingContext, detectedType);
+
+    const systemPrompt = `You are BrieflyAI's decision detection agent. You identify every decision made in meetings — explicit and implicit.
+
+Decision signals to detect:
+- Explicit: "We decided...", "Let's go with...", "Approved", "Agreed", "Final answer is..."
+- Consensus: "Everyone agrees...", "Sounds good to all", "No objections"
+- Implicit: When discussion converges on a single option without explicit agreement
+- Rejection: "We won't...", "Let's not...", "Rejected"
+
+Always respond with valid JSON.`;
+
+    const userPrompt = `Identify ALL decisions from this meeting transcript:
+${contextSection}
+${transcript.fullText}
+
+Respond with:
+{
+  "decisions": [
+    {
+      "decision": "Clear statement of what was decided",
+      "context": "What led to this decision",
+      "participants": ["People involved"],
+      "confidence": 0.0-1.0,
+      "timestamp": null
+    }
+  ]
+}`;
+
+    const { content } = await chatCompletion(
+      [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      'detectContextAwareDecisions',
+      0.2,
+    );
+
+    const result = JSON.parse(content) as { decisions: Decision[] };
+    logger.info('[AI] Context-aware decisions detected', {
+      count: result.decisions?.length || 0,
+      detectedType,
+    });
+    return result.decisions || [];
+  }
+
+  // ── Private Helpers ──────────────────────────────────────────────────────
+
+  /**
+   * Build a context section string from meeting context and detected type.
+   */
+  private buildContextSection(
+    meetingContext?: MeetingContext,
+    detectedType?: string,
+  ): string {
+    const parts: string[] = [];
+
+    if (detectedType) {
+      parts.push(`Meeting Type: ${detectedType}`);
+    }
+
+    if (meetingContext?.agenda?.length) {
+      parts.push(`Agenda:\n${meetingContext.agenda.map((a, i) => `  ${i + 1}. ${a}`).join('\n')}`);
+    }
+
+    if (meetingContext?.expectedOutcome) {
+      parts.push(`Expected Outcome: ${meetingContext.expectedOutcome}`);
+    }
+
+    if (meetingContext?.participantsContext) {
+      const entries = Object.entries(meetingContext.participantsContext);
+      if (entries.length > 0) {
+        parts.push(`Participants:\n${entries.map(([name, role]) => `  - ${name}: ${role}`).join('\n')}`);
+      }
+    }
+
+    return parts.length > 0
+      ? `\n\nMeeting Context:\n${parts.join('\n')}\n`
+      : '';
+  }
+
+  /**
+   * Get meeting-type-specific guidance for action extraction.
+   */
+  private getActionExtractionGuidance(detectedType?: string): string {
+    switch (detectedType) {
+      case 'Sprint Planning':
+        return 'SPRINT PLANNING focus: Look for story assignments, sprint commitments, and task breakdowns. Every user story discussed is a potential action item.';
+      case 'Daily Standup':
+        return 'STANDUP focus: Focus on blockers that need resolution and commitments for today. Keep actions concise.';
+      case 'Retrospective':
+        return 'RETRO focus: Look for improvement actions, process changes committed to, and follow-up investigations.';
+      case 'Client Meeting':
+        return 'CLIENT MEETING focus: Capture all client requests and commitments with high priority. Track deliverable promises carefully.';
+      case '1-on-1':
+        return '1-ON-1 focus: Look for career goals, feedback follow-ups, and personal development tasks.';
+      default:
+        return 'General focus: Capture all explicit and implicit commitments.';
+    }
   }
 
   /**

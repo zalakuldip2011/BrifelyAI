@@ -1,11 +1,19 @@
 import { z } from 'zod';
 
+// ── Meeting context sub-schema ───────────────────────────────────────────────
+const meetingContextSchema = z.object({
+  agenda: z.array(z.string().min(1).max(500)).max(20).optional(),
+  expectedOutcome: z.string().max(1000).optional(),
+  participantsContext: z.record(z.string().max(200)).optional(),
+}).optional();
+
 export const createBotSchema = z.object({
   body: z.object({
     meetingUrl: z.string().transform(v => /^https?:\/\//i.test(v) ? v : `https://${v}`).pipe(z.string().url('Invalid meeting URL')),
     projectId: z.string().uuid('Invalid project ID'),
     title: z.string().min(1).max(200).optional(),
     scheduledAt: z.string().datetime().optional(),
+    meetingContext: meetingContextSchema,
   }),
 });
 
@@ -14,6 +22,7 @@ export const createIndividualBotSchema = z.object({
     meetingUrl: z.string().transform(v => /^https?:\/\//i.test(v) ? v : `https://${v}`).pipe(z.string().url('Invalid meeting URL')),
     title: z.string().min(1).max(200).optional(),
     scheduledAt: z.string().datetime().optional(),
+    meetingContext: meetingContextSchema,
   }),
 });
 
@@ -37,6 +46,7 @@ export const updateMeetingSchema = z.object({
   }),
   body: z.object({
     title: z.string().min(1).max(200).optional(),
+    meetingContext: meetingContextSchema,
   }),
 });
 

@@ -1,4 +1,4 @@
--- Optimize database with proper indexes for better performance
+starting..-- Optimize database with proper indexes for better performance
 
 -- Indexes for users table (already has unique email)
 CREATE INDEX IF NOT EXISTS idx_users_created_at ON users(created_at DESC);

@@ -3,29 +3,31 @@
 import React, { useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { motion } from 'framer-motion'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Sparkles, ArrowLeft, Loader2 } from 'lucide-react'
+import { Sparkles, ArrowLeft, Loader2, CheckCircle2, Eye, EyeOff } from 'lucide-react'
 import { authApi } from '@/lib/api'
 import { useAuth } from '@/hooks/useAuth'
+
+const brandFeatures = [
+  'AI summaries ready within 60 seconds',
+  'Action items with auto-assigned owners',
+  'Full decision history across all projects',
+  'Works with Zoom & Google Meet natively',
+]
 
 export default function LoginPage() {
   const router = useRouter()
   const { setAuth } = useAuth()
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState('')
-  const [formData, setFormData] = useState({
-    email: '',
-    password: '',
-  })
+  const [showPassword, setShowPassword] = useState(false)
+  const [formData, setFormData] = useState({ email: '', password: '' })
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
     setIsLoading(true)
-
     try {
       const response = await authApi.login(formData)
       setAuth(response.data.user, response.data.token)
@@ -38,98 +40,162 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4 bg-background">
+    <div className="min-h-screen flex bg-background">
       <div className="fixed inset-0 animated-bg pointer-events-none" />
 
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5 }}
-        className="w-full max-w-md"
-      >
-        <Link href="/" className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground mb-8">
-          <ArrowLeft className="w-4 h-4" />
-          Back to home
+      {/* ── Left panel — brand ── */}
+      <div className="hidden lg:flex flex-col justify-between w-[45%] min-h-screen p-12 relative overflow-hidden border-r border-border/30">
+        <div className="absolute inset-0 bg-gradient-to-br from-primary/10 via-background to-background pointer-events-none" />
+        <div className="absolute -top-32 -left-32 w-96 h-96 rounded-full bg-primary/8 blur-3xl pointer-events-none" />
+        <div className="absolute -bottom-32 -right-32 w-96 h-96 rounded-full bg-primary/5 blur-3xl pointer-events-none" />
+
+        {/* Logo */}
+        <Link href="/" className="relative flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#8aacb9] to-[#b1c8d2] flex items-center justify-center shadow-lg shadow-[#8aacb9]/20">
+            <Sparkles className="w-5 h-5 text-[#1e3747]" />
+          </div>
+          <span className="text-xl font-bold bg-gradient-to-r from-[#7a9eab] to-[#b1c8d2] bg-clip-text text-transparent">
+            brieflyAI
+          </span>
         </Link>
 
-        <Card className="glass-panel">
-          <CardHeader className="text-center">
-            <div className="flex justify-center mb-4">
-              <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#8aacb9] to-[#b1c8d2] flex items-center justify-center shadow-md shadow-[#b1c8d2]/30">
-                <Sparkles className="w-7 h-7 text-[#1e3747]" />
+        {/* Center content */}
+        <div className="relative">
+          <h2 className="text-3xl font-bold mb-4 leading-snug">
+            Meeting intelligence,
+            <br />
+            <span className="animated-gradient">simplified.</span>
+          </h2>
+          <p className="text-muted-foreground mb-8 text-sm leading-relaxed max-w-xs">
+            Stop drowning in notes and follow-ups. BrieflyAI turns every meeting into structured, actionable knowledge your team can act on immediately.
+          </p>
+          <ul className="space-y-3 mb-10">
+            {brandFeatures.map((f) => (
+              <li key={f} className="flex items-center gap-3 text-sm">
+                <CheckCircle2 className="w-4 h-4 text-primary flex-shrink-0" />
+                <span className="text-foreground/80">{f}</span>
+              </li>
+            ))}
+          </ul>
+
+          {/* Testimonial */}
+          <div className="glass-panel p-5 rounded-2xl border border-[#b1c8d2]/20">
+            <p className="text-sm italic text-muted-foreground mb-4 leading-relaxed">
+              &ldquo;Our team saves 3 hours a week on meeting follow-ups. BrieflyAI just handles it automatically.&rdquo;
+            </p>
+            <div className="flex items-center gap-3">
+              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#8aacb9] to-[#b1c8d2] flex items-center justify-center text-[#1e3747] text-xs font-bold flex-shrink-0">
+                SM
+              </div>
+              <div>
+                <div className="text-xs font-semibold">Sarah Mitchell</div>
+                <div className="text-xs text-muted-foreground">Head of Product, Streamflow</div>
               </div>
             </div>
-            <CardTitle className="text-2xl">Welcome back</CardTitle>
-            <CardDescription>Sign in to your BrieflyAI account</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleSubmit} className="space-y-4">
-              {error && (
-                <div className="p-3 rounded-lg bg-destructive/10 text-destructive text-sm">
-                  {error}
-                </div>
-              )}
+          </div>
+        </div>
 
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Email</label>
-                <Input
-                  type="email"
-                  placeholder="you@example.com"
-                  value={formData.email}
-                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => setFormData({ ...formData, email: e.target.value })}
-                  required
-                />
+        <p className="relative text-xs text-muted-foreground">© 2026 BrieflyAI</p>
+      </div>
+
+      {/* ── Right panel — form ── */}
+      <div className="flex-1 flex items-center justify-center p-6 lg:p-16 relative">
+        <div className="w-full max-w-sm">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground mb-8 transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back to home
+          </Link>
+
+          {/* Mobile logo */}
+          <div className="flex items-center gap-2 lg:hidden mb-6">
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#8aacb9] to-[#b1c8d2] flex items-center justify-center">
+              <Sparkles className="w-4 h-4 text-[#1e3747]" />
+            </div>
+            <span className="font-bold bg-gradient-to-r from-[#7a9eab] to-[#b1c8d2] bg-clip-text text-transparent">
+              brieflyAI
+            </span>
+          </div>
+
+          <div className="mb-8">
+            <h1 className="text-3xl font-bold mb-2">Welcome back</h1>
+            <p className="text-muted-foreground text-sm">Sign in to your account to continue</p>
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-5">
+            {error && (
+              <div className="p-3.5 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive text-sm">
+                {error}
               </div>
+            )}
 
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Password</label>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">Email address</label>
+              <Input
+                type="email"
+                placeholder="you@company.com"
+                className="h-11"
+                value={formData.email}
+                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                  setFormData({ ...formData, email: e.target.value })
+                }
+                required
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">Password</label>
+              <div className="relative">
                 <Input
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   placeholder="••••••••"
+                  className="h-11 pr-10"
                   value={formData.password}
-                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => setFormData({ ...formData, password: e.target.value })}
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                    setFormData({ ...formData, password: e.target.value })
+                  }
                   required
                 />
-              </div>
-
-              <Button 
-                type="submit" 
-                className="w-full" 
-                variant="gradient"
-                disabled={isLoading}
-              >
-                {isLoading ? (
-                  <>
-                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                    Signing in...
-                  </>
-                ) : (
-                  'Sign in'
-                )}
-              </Button>
-
-              <div className="relative my-6">
-                <div className="absolute inset-0 flex items-center">
-                  <div className="w-full border-t border-border" />
-                </div>
-                <div className="relative flex justify-center text-xs uppercase">
-                  <span className="bg-card px-2 text-muted-foreground">or</span>
-                </div>
-              </div>
-
-              <Link href="/auth/register" className="block w-full">
-                <Button
+                <button
                   type="button"
-                  variant="outline"
-                  className="w-full h-11 text-base font-medium"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
-                  Create a new account
-                </Button>
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            <Button
+              type="submit"
+              className="w-full h-11 text-base"
+              variant="gradient"
+              disabled={isLoading}
+            >
+              {isLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  Signing in...
+                </>
+              ) : (
+                'Sign in'
+              )}
+            </Button>
+          </form>
+
+          <div className="mt-8 pt-6 border-t border-border/50 text-center">
+            <p className="text-sm text-muted-foreground">
+              Don&apos;t have an account?{' '}
+              <Link href="/auth/register" className="text-primary hover:underline font-medium">
+                Create one free
               </Link>
-            </form>
-          </CardContent>
-        </Card>
-      </motion.div>
+            </p>
+          </div>
+        </div>
+      </div>
     </div>
   )
 }

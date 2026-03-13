@@ -55,6 +55,7 @@ interface CreateMeetingData {
   scheduledAt?: Date;
   meetingType?: MeetingType;
   status?: MeetingStatus;
+  meetingContext?: object;
 }
 
 interface UpdateMeetingData {
@@ -66,6 +67,7 @@ interface UpdateMeetingData {
   videoUrl?: string;
   duration?: number;
   speakersData?: object;
+  meetingContext?: object;
 }
 
 class MeetingService {
@@ -94,6 +96,7 @@ class MeetingService {
         title: data.title || 'Untitled Meeting',
         status: data.status || 'PENDING',
         scheduledAt: data.scheduledAt,
+        meetingContext: data.meetingContext || undefined,
       },
       include: {
         project: {

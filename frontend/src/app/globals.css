@@ -109,12 +109,131 @@
     will-change: background-position;
   }
 
+  .reveal {
+    animation: reveal-up 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .reveal-delay-1 {
+    animation-delay: 0.08s;
+  }
+
+  .reveal-delay-2 {
+    animation-delay: 0.16s;
+  }
+
+  .reveal-delay-3 {
+    animation-delay: 0.24s;
+  }
+
+  .reveal-delay-4 {
+    animation-delay: 0.32s;
+  }
+
+  .reveal-delay-5 {
+    animation-delay: 0.4s;
+  }
+
+  .section-reveal {
+    animation: reveal-up 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .card-lift {
+    transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+  }
+
+  .card-lift:hover {
+    transform: translateY(-6px);
+  }
+
+  .wave-bar {
+    width: 0.375rem;
+    border-radius: 9999px;
+    background: linear-gradient(to top, #8aacb9, #bed6e1);
+    transform-origin: bottom center;
+    animation: waveform-breathe 1.8s ease-in-out infinite;
+    box-shadow: 0 0 18px rgba(177, 200, 210, 0.2);
+  }
+
+  /* ── Dark landing design system ── */
+  .dot-grid {
+    background-image: radial-gradient(rgba(100, 210, 200, 0.14) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+
+  .bento-card {
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 1.25rem;
+    transition: border-color 0.25s ease, background 0.25s ease, transform 0.25s ease;
+  }
+
+  .bento-card:hover {
+    border-color: rgba(79, 209, 199, 0.25);
+    background: rgba(79, 209, 199, 0.03);
+    transform: translateY(-3px);
+  }
+
+  .shimmer-text {
+    background: linear-gradient(90deg, #4fd1c7 0%, #a5f3fc 35%, #38bdf8 65%, #4fd1c7 100%);
+    background-size: 200% auto;
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+    animation: text-shimmer 4s linear infinite;
+  }
+
+  .marquee-wrapper {
+    display: flex;
+    overflow: hidden;
+  }
+
+  .marquee-track {
+    display: flex;
+    flex-shrink: 0;
+    animation: marquee 38s linear infinite;
+    will-change: transform;
+  }
+
+  @keyframes text-shimmer {
+    to {
+      background-position: 200% center;
+    }
+  }
+
+  @keyframes marquee {
+    from { transform: translateX(0); }
+    to   { transform: translateX(-50%); }
+  }
+
   @keyframes gradient-shift {
     0%, 100% {
       background-position: 0% 50%;
     }
     50% {
       background-position: 100% 50%;
+    }
+  }
+
+  @keyframes reveal-up {
+    from {
+      opacity: 0;
+      transform: translateY(24px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes waveform-breathe {
+    0%,
+    100% {
+      transform: scaleY(0.7);
+      opacity: 0.7;
+    }
+    50% {
+      transform: scaleY(1.05);
+      opacity: 1;
     }
   }
 }
@@ -138,5 +257,21 @@
   }
   50% {
     opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animated-bg,
+  .animated-gradient,
+  .reveal,
+  .section-reveal,
+  .wave-bar {
+    animation: none !important;
+    transform: none !important;
+  }
+
+  .card-lift,
+  .glow-effect::before {
+    transition: none !important;
   }
 }

@@ -8,6 +8,7 @@ import {
   projectIdSchema,
 } from '../validators/project.validator';
 import { protect } from '../middleware/auth';
+import { askAILimiter } from '../middleware/rateLimiter';
 
 const router = Router();
 
@@ -47,7 +48,7 @@ router.get(
 );
 
 // ── RAG / Project Memory endpoints ──────────────────────
-router.post('/:projectId/ask-ai', askProjectAI as any);
+router.post('/:projectId/ask-ai', askAILimiter, askProjectAI as any);
 router.get('/:projectId/ask-ai/stats', getProjectRAGStats as any);
 
 export default router;

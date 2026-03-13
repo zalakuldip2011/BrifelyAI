@@ -114,6 +114,11 @@ export const regenerateEmbeddings = async (
           if (meeting.summary) {
             await embeddingService.embedMeeting(meeting.id, projectId, meeting.summary, meeting.transcript || '');
           }
+
+          // Re-embed transcript chunks (pgvector RAG)
+          if (meeting.transcript) {
+            await embeddingService.embedTranscriptChunks(meeting.id, projectId, meeting.transcript);
+          }
           
           // Re-embed actions
           for (const action of meeting.actions) {

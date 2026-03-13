@@ -29,7 +29,7 @@ export const createBot = async (
   next: NextFunction
 ) => {
   try {
-    const { meetingUrl, projectId, title, scheduledAt } = req.body as CreateBotInput;
+    const { meetingUrl, projectId, title, scheduledAt, meetingContext } = req.body as CreateBotInput;
     const userId = req.user!.id;
 
     // Verify project ownership
@@ -53,6 +53,7 @@ export const createBot = async (
       recallBotId: bot.id,
       title: title || 'Meeting Recording',
       scheduledAt: scheduledAt ? new Date(scheduledAt) : undefined,
+      meetingContext: meetingContext || undefined,
     });
 
     return successResponse(res, {
@@ -76,7 +77,7 @@ export const createIndividualBot = async (
   next: NextFunction
 ) => {
   try {
-    const { meetingUrl, title, scheduledAt } = req.body as CreateIndividualBotInput;
+    const { meetingUrl, title, scheduledAt, meetingContext } = req.body as CreateIndividualBotInput;
     const userId = req.user!.id;
 
     // Create Recall bot
@@ -95,6 +96,7 @@ export const createIndividualBot = async (
       title: title || 'Individual Meeting',
       scheduledAt: scheduledAt ? new Date(scheduledAt) : undefined,
       meetingType: 'INDIVIDUAL',
+      meetingContext: meetingContext || undefined,
     });
 
     logger.info('Individual meeting created', {
@@ -214,7 +216,7 @@ export const updateMeeting = async (
 ) => {
   try {
     const { id } = req.params as MeetingIdInput;
-    const { title } = req.body as UpdateMeetingInput;
+    const { title, meetingContext } = req.body as UpdateMeetingInput;
     const userId = req.user!.id;
 
     const existing = await meetingService.getById(id, userId);
@@ -222,7 +224,11 @@ export const updateMeeting = async (
       return errorResponse(res, 'Meeting not found', 404);
     }
 
-    const meeting = await meetingService.update(id, { title });
+    const updateData: Record<string, any> = {};
+    if (title !== undefined) updateData.title = title;
+    if (meetingContext !== undefined) updateData.meetingContext = meetingContext;
+
+    const meeting = await meetingService.update(id, updateData);
     return successResponse(res, meeting);
   } catch (error) {
     return next(error);

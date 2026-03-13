@@ -28,8 +28,10 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { SpeakerChart } from '@/components/meetings/SpeakerChart'
+import type { MeetingStatus } from '@/types'
 
-const statusColors = {
+const statusColors: Record<MeetingStatus, string> = {
+  SCHEDULED: 'text-[#8aacb9] bg-[#b1c8d2]/15',
   PENDING: 'text-[#8aacb9] bg-[#b1c8d2]/15',
   RECORDING: 'text-[#c97070] bg-[#c97070]/10',
   COMPLETED: 'text-[#6a9e8a] bg-[#6a9e8a]/10',

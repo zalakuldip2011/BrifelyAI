@@ -69,7 +69,7 @@ export function chunkTranscript(
   for (const turn of turns) {
     const combinedTokens = estimateTokens(buffer + '\n' + turn);
 
-    if (buffer && combinedTokens > MAX_CHUNK_TOKENS) {
+    if (buffer && combinedTokens > TARGET_CHUNK_TOKENS) {
       // Flush current buffer as a chunk
       const content = buffer.trim();
       if (estimateTokens(content) >= MIN_CHUNK_TOKENS && !seen.has(content)) {

@@ -23,3 +23,11 @@ export const webhookLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
 });
+
+export const askAILimiter = rateLimit({
+  windowMs: 1 * 60 * 1000, // 1 minute
+  max: 10, // 10 AI questions per minute per IP
+  message: 'Too many AI requests, please try again later',
+  standardHeaders: true,
+  legacyHeaders: false,
+});

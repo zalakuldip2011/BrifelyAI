@@ -2,7 +2,7 @@ import OpenAI from 'openai';
 import { PrismaClient, Prisma } from '@prisma/client';
 import config from '../config';
 import logger from '../config/logger';
-import { chunkTranscript, TranscriptChunk } from '../utils/chunker';
+import { chunkTranscript } from '../utils/chunker';
 
 const openai = new OpenAI({
   apiKey: config.openai.apiKey,
@@ -338,18 +338,22 @@ class EmbeddingService {
           const vector = await this.generateEmbedding(chunk.content);
           const vectorLiteral = `[${vector.join(',')}]`;
 
-          await prisma.$executeRaw`
-            INSERT INTO "meeting_chunks" ("id", "meetingId", "projectId", "chunkIndex", "content", "embedding", "createdAt")
-            VALUES (
-              ${this.cuid()},
-              ${chunk.meetingId},
-              ${chunk.projectId},
-              ${chunk.chunkIndex},
-              ${chunk.content},
-              ${vectorLiteral}::vector,
-              NOW()
-            )
-          `;
+          // Use Prisma.raw for the vector literal — pgvector needs a raw SQL
+          // literal for ::vector cast, not a parameterised string.
+          await prisma.$executeRaw(
+            Prisma.sql`
+              INSERT INTO "meeting_chunks" ("id", "meetingId", "projectId", "chunkIndex", "content", "embedding", "createdAt")
+              VALUES (
+                ${this.cuid()},
+                ${chunk.meetingId},
+                ${chunk.projectId},
+                ${chunk.chunkIndex},
+                ${chunk.content},
+                ${Prisma.raw(`'${vectorLiteral}'::vector`)},
+                NOW()
+              )
+            `
+          );
           stored++;
         } catch (err) {
           logger.warn(`[RAG-CHUNKS] Failed to embed chunk ${chunk.chunkIndex}:`, err);
@@ -377,14 +381,18 @@ class EmbeddingService {
       const queryVector = await this.generateEmbedding(query);
       const vectorLiteral = `[${queryVector.join(',')}]`;
 
-      const rows: any[] = await prisma.$queryRaw`
-        SELECT "content", "meetingId", "chunkIndex",
-               (embedding <-> ${vectorLiteral}::vector) AS distance
-        FROM "meeting_chunks"
-        WHERE "projectId" = ${projectId}
-        ORDER BY embedding <-> ${vectorLiteral}::vector
-        LIMIT ${limit}
-      `;
+      // Prisma.raw() is required for the vector literal and LIMIT
+      // because pgvector ::vector cast cannot work on parameterised values.
+      const rows: any[] = await prisma.$queryRaw(
+        Prisma.sql`
+          SELECT "content", "meetingId", "chunkIndex",
+                 (embedding <-> ${Prisma.raw(`'${vectorLiteral}'::vector`)}) AS distance
+          FROM "meeting_chunks"
+          WHERE "projectId" = ${projectId}
+          ORDER BY embedding <-> ${Prisma.raw(`'${vectorLiteral}'::vector`)}
+          LIMIT ${limit}
+        `
+      );
 
       return rows.map(r => ({
         content: r.content,
