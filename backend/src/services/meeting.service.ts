@@ -152,7 +152,7 @@ class MeetingService {
         userId,
       },
       orderBy: {
-        createdAt: 'desc',
+        updatedAt: 'desc',
       },
       include: {
         actions: {
@@ -175,7 +175,7 @@ class MeetingService {
         ...(meetingType ? { meetingType } : {}),
       },
       orderBy: {
-        createdAt: 'desc',
+        updatedAt: 'desc',
       },
       take: limit,
       include: {
@@ -340,8 +340,13 @@ class MeetingService {
   /**
    * Get scheduled meetings that are ready to start (scheduledAt <= now)
    */
-  async getScheduledReady(): Promise<Meeting[]> {
+  async getScheduledReady(): Promise<Array<Pick<Meeting, 'id' | 'meetingUrl' | 'scheduledAt'>>> {
     return prisma.meeting.findMany({
+      select: {
+        id: true,
+        meetingUrl: true,
+        scheduledAt: true,
+      },
       where: {
         status: 'SCHEDULED',
         scheduledAt: {

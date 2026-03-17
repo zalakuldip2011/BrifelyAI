@@ -19,6 +19,15 @@ export interface Project {
   meetings?: Meeting[]
 }
 
+export interface ProjectMember {
+  id: string
+  projectId: string
+  userId?: string
+  email: string
+  role: 'OWNER' | 'MEMBER'
+  addedAt: string
+}
+
 export type MeetingStatus = 'SCHEDULED' | 'PENDING' | 'RECORDING' | 'COMPLETED' | 'TRANSCRIBED' | 'PROCESSING' | 'PROCESSED' | 'FAILED'
 export type MeetingType = 'PROJECT' | 'INDIVIDUAL'
 

@@ -1,18 +1,22 @@
 "use client"
 
 import { create } from 'zustand'
-import { Project, ProjectStats } from '@/types'
+import { Project, ProjectMember, ProjectStats } from '@/types'
 import { projectsApi } from '@/lib/api'
 
 interface ProjectsStore {
   projects: Project[]
   currentProject: Project | null
   currentStats: ProjectStats | null
+  members: ProjectMember[]
   isLoading: boolean
+  isMembersLoading: boolean
   error: string | null
   fetchProjects: () => Promise<void>
   fetchProject: (id: string) => Promise<void>
   fetchProjectStats: (id: string) => Promise<void>
+  fetchProjectMembers: (projectId: string) => Promise<void>
+  addProjectMember: (projectId: string, email: string) => Promise<ProjectMember>
   createProject: (data: { name: string; description?: string }) => Promise<Project>
   updateProject: (id: string, data: { name?: string; description?: string }) => Promise<void>
   deleteProject: (id: string) => Promise<void>
@@ -23,7 +27,9 @@ export const useProjects = create<ProjectsStore>((set, get) => ({
   projects: [],
   currentProject: null,
   currentStats: null,
+  members: [],
   isLoading: false,
+  isMembersLoading: false,
   error: null,
 
   fetchProjects: async () => {
@@ -43,7 +49,7 @@ export const useProjects = create<ProjectsStore>((set, get) => ({
     set({ isLoading: true, error: null })
     try {
       const response = await projectsApi.getById(id)
-      set({ currentProject: response.data, isLoading: false })
+      set({ currentProject: response.data, isLoading: false, members: [] })
     } catch (error) {
       set({ 
         error: error instanceof Error ? error.message : 'Failed to fetch project',
@@ -58,6 +64,35 @@ export const useProjects = create<ProjectsStore>((set, get) => ({
       set({ currentStats: response.data })
     } catch (error) {
       console.error('Failed to fetch project stats:', error)
+    }
+  },
+
+  fetchProjectMembers: async (projectId: string) => {
+    set({ isMembersLoading: true, error: null })
+    try {
+      const response = await projectsApi.getMembers(projectId)
+      set({ members: response.data, isMembersLoading: false })
+    } catch (error) {
+      set({
+        error: error instanceof Error ? error.message : 'Failed to fetch project members',
+        isMembersLoading: false,
+      })
+    }
+  },
+
+  addProjectMember: async (projectId: string, email: string) => {
+    set({ isMembersLoading: true, error: null })
+    try {
+      const response = await projectsApi.addMember(projectId, email)
+      const members = get().members
+      set({ members: [...members, response.data], isMembersLoading: false })
+      return response.data
+    } catch (error) {
+      set({
+        error: error instanceof Error ? error.message : 'Failed to add project member',
+        isMembersLoading: false,
+      })
+      throw error
     }
   },
 

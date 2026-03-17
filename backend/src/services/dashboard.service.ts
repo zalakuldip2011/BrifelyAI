@@ -53,7 +53,10 @@ class DashboardService {
         where: { userId },
         orderBy: { createdAt: 'desc' },
         take: 5,
-        include: {
+        select: {
+          id: true,
+          title: true,
+          createdAt: true,
           project: { select: { name: true } },
           _count: { select: { actions: true, decisions: true } },
         },

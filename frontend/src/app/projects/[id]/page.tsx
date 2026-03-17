@@ -11,6 +11,7 @@ import { useMeetings } from '@/hooks/useMeetings'
 import { AddMeetingModal } from '@/components/meetings/AddMeetingModal'
 import { MeetingCard } from '@/components/meetings/MeetingCard'
 import { AskAssistant } from '@/components/projects/AskAssistant'
+import { ManageMembersModal } from '@/components/projects/ManageMembersModal'
 import { motion } from 'framer-motion'
 import {
   ArrowLeft,
@@ -21,7 +22,7 @@ import {
   Plus,
   Calendar,
   Loader2,
-  Settings,
+  Users,
   Trash2,
 } from 'lucide-react'
 import Link from 'next/link'
@@ -34,6 +35,7 @@ export default function ProjectDetailPage() {
   const { meetings, fetchMeetings, stopRecording } = useMeetings()
   const [isDeleting, setIsDeleting] = useState(false)
   const [showAddMeeting, setShowAddMeeting] = useState(false)
+  const [showMembersModal, setShowMembersModal] = useState(false)
 
   useEffect(() => {
     if (projectId) {
@@ -119,6 +121,10 @@ export default function ProjectDetailPage() {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <Button variant="outline" onClick={() => setShowMembersModal(true)}>
+              <Users className="w-4 h-4 mr-2" />
+              Team
+            </Button>
             <Button variant="outline" size="icon" onClick={handleDelete} disabled={isDeleting}>
               {isDeleting ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -140,6 +146,13 @@ export default function ProjectDetailPage() {
             setShowAddMeeting(false)
             fetchMeetings(projectId)
           }}
+          projectId={projectId}
+          projectName={currentProject.name}
+        />
+
+        <ManageMembersModal
+          open={showMembersModal}
+          onClose={() => setShowMembersModal(false)}
           projectId={projectId}
           projectName={currentProject.name}
         />

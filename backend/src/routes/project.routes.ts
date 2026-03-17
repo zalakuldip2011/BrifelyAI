@@ -6,6 +6,9 @@ import {
   createProjectSchema,
   updateProjectSchema,
   projectIdSchema,
+  addProjectMemberSchema,
+  projectMemberParamsSchema,
+  removeProjectMemberSchema,
 } from '../validators/project.validator';
 import { protect } from '../middleware/auth';
 import { askAILimiter } from '../middleware/rateLimiter';
@@ -45,6 +48,30 @@ router.get(
   '/:id/stats',
   validate(projectIdSchema),
   ProjectController.getStats
+);
+
+router.post(
+  '/:projectId/add-member',
+  validate(addProjectMemberSchema),
+  ProjectController.addMember
+);
+
+router.post(
+  '/:projectId/members',
+  validate(addProjectMemberSchema),
+  ProjectController.addMemberByEmail
+);
+
+router.delete(
+  '/:projectId/members/:userId',
+  validate(removeProjectMemberSchema),
+  ProjectController.removeMember
+);
+
+router.get(
+  '/:projectId/members',
+  validate(projectMemberParamsSchema),
+  ProjectController.listMembers
 );
 
 // ── RAG / Project Memory endpoints ──────────────────────

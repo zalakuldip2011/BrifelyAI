@@ -2,6 +2,7 @@ import express, { Application } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
+import compression from 'compression';
 import config from './config';
 import logger from './config/logger';
 import routes from './routes';
@@ -39,6 +40,18 @@ app.use(cors({
     }
   },
   credentials: true,
+}));
+
+// Compress API responses to improve payload transfer time.
+// Webhook responses are tiny and latency-sensitive, so skip compression there.
+app.use(compression({
+  threshold: 1024,
+  filter: (req, res) => {
+    if (req.path.startsWith('/api/webhooks')) {
+      return false;
+    }
+    return compression.filter(req, res);
+  },
 }));
 
 // Body parsing middleware

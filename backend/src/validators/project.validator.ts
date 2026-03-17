@@ -23,5 +23,32 @@ export const projectIdSchema = z.object({
   }),
 });
 
+export const addProjectMemberSchema = z.object({
+  params: z.object({
+    projectId: z.string().uuid('Invalid project ID'),
+  }),
+  body: z.object({
+    email: z
+      .string()
+      .trim()
+      .email('Invalid email format')
+      .transform((value) => value.toLowerCase()),
+  }),
+});
+
+export const projectMemberParamsSchema = z.object({
+  params: z.object({
+    projectId: z.string().uuid('Invalid project ID'),
+  }),
+});
+
+export const removeProjectMemberSchema = z.object({
+  params: z.object({
+    projectId: z.string().uuid('Invalid project ID'),
+    userId: z.string().uuid('Invalid user ID'),
+  }),
+});
+
 export type CreateProjectInput = z.infer<typeof createProjectSchema>['body'];
 export type UpdateProjectInput = z.infer<typeof updateProjectSchema>['body'];
+export type AddProjectMemberInput = z.infer<typeof addProjectMemberSchema>['body'];

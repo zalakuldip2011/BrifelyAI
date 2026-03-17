@@ -1,4 +1,4 @@
-import { Project, ProjectStats, Meeting } from '@/types'
+import { Project, ProjectStats, Meeting, ProjectMember } from '@/types'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api'
 
@@ -129,6 +129,15 @@ export const projectsApi = {
   
   getStats: (id: string) =>
     api.get<ProjectStats>(`/projects/${id}/stats`),
+
+  addMember: (projectId: string, email: string) =>
+    api.post<ProjectMember>(`/projects/${projectId}/members`, { email }),
+
+  removeMember: (projectId: string, userId: string) =>
+    api.delete<{ removedUserId: string; projectId: string }>(`/projects/${projectId}/members/${userId}`),
+
+  getMembers: (projectId: string) =>
+    api.get<ProjectMember[]>(`/projects/${projectId}/members`),
 }
 
 // Meetings API

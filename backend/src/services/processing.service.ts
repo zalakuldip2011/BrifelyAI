@@ -3,6 +3,7 @@ import { aiService } from './ai.service';
 import type { MeetingContext } from './ai.service';
 import { meetingService } from './meeting.service';
 import { embeddingService } from './embedding.service';
+import { emailService } from './email.service';
 import logger from '../config/logger';
 
 const prisma = new PrismaClient();
@@ -280,6 +281,7 @@ class ProcessingService {
         segmentCount: processedTranscript.segments.length,
         speakerCount: processedTranscript.speakers.length,
       });
+      
 
       // Update status to PROCESSING
       await meetingService.update(meetingId, { status: 'PROCESSING' });
@@ -592,6 +594,30 @@ class ProcessingService {
         openQuestionsCount: openQuestions.length,
         hasAgenda: !!meetingContext?.agenda?.length,
       });
+
+      // Step 11: Notify project team members via email (non-blocking)
+      if (meeting.projectId) {
+        logger.info('[AI-PROJECT] Step 11: Sending meeting summary email notification');
+        // emailService.sendMeetingSummaryEmail never throws – errors are logged internally
+        emailService.sendMeetingSummaryEmail(meeting.projectId, {
+          meetingId,
+          meetingTitle: meeting.title,
+          projectName: (meeting.project as any)?.name ?? 'Your Project',
+          executiveSummary: summary.executiveSummary,
+          keyPoints: summary.keyPoints || [],
+          actionItems: actionItems.map((a: any) => ({
+            task: a.task,
+            owner: a.owner ?? null,
+            deadline: a.deadline ?? null,
+            priority: a.priority,
+          })),
+          decisions: decisions.map((d: any) => ({
+            decision: typeof d === 'string' ? d : d.decision,
+            context: typeof d === 'string' ? undefined : (d.context ?? undefined),
+            participants: typeof d === 'string' ? undefined : (d.participants ?? undefined),
+          })),
+        });
+      }
 
       return {
         success: true,
