@@ -2,6 +2,7 @@ import nodemailer from 'nodemailer';
 import { Prisma } from '@prisma/client';
 import prisma from '../config/database';
 import logger from '../config/logger';
+import { userPreferencesService } from './userPreferences.service';
 
 // ── Data shape passed to sendMeetingSummaryEmail ───────────────────────────
 
@@ -21,11 +22,21 @@ export interface DecisionEmail {
 export interface MeetingSummaryEmailData {
   meetingId: string;
   meetingTitle: string;
-  projectName: string;
+  projectName?: string;
+  meetingDateTime?: string;
+  participants?: string[];
   executiveSummary: string;
   keyPoints: string[];
   actionItems: ActionItemEmail[];
   decisions: DecisionEmail[];
+}
+
+export interface MeetingSummaryEmailInput {
+  meetingType: 'PROJECT' | 'INDIVIDUAL';
+  projectId?: string;
+  userId?: string;
+  recipientName?: string;
+  data: MeetingSummaryEmailData;
 }
 
 // ── Email Service ──────────────────────────────────────────────────────────
@@ -58,11 +69,11 @@ class EmailService {
    * Fetch all project member emails (owner + members) for a given project.
    * Falls back to an empty array on DB error.
    */
-  private async getProjectRecipients(projectId: string): Promise<string[]> {
+  private async getProjectRecipients(projectId: string): Promise<Array<{ email: string; userId: string | null }>> {
     try {
-      const rows = await prisma.$queryRaw<Array<{ email: string }>>(
+      const rows = await prisma.$queryRaw<Array<{ email: string; userId: string | null }>>(
         Prisma.sql`
-          SELECT DISTINCT LOWER("email") AS "email"
+          SELECT DISTINCT LOWER("email") AS "email", "userId"
           FROM "project_members"
           WHERE "projectId" = ${projectId}
             AND "email" IS NOT NULL
@@ -70,17 +81,150 @@ class EmailService {
           ORDER BY "role" ASC, "addedAt" ASC
         `
       );
-      return rows.map((r) => r.email);
+      return rows;
     } catch (error) {
       logger.warn('[Email] Failed to fetch project recipients:', error);
       return [];
     }
   }
 
+  private async filterRecipientsByPreference(
+    recipients: Array<{ email: string; userId: string | null }>
+  ): Promise<string[]> {
+    const allowed: string[] = [];
+
+    for (const recipient of recipients) {
+      if (!recipient.userId) {
+        allowed.push(recipient.email);
+        continue;
+      }
+
+      try {
+        const enabled = await userPreferencesService.isEmailSummaryEnabled(recipient.userId);
+        if (enabled) {
+          allowed.push(recipient.email);
+        }
+      } catch (error) {
+        // Do not block team notifications if preference lookup fails for one user.
+        logger.warn('[Email] Preference lookup failed, allowing recipient by default', {
+          userId: recipient.userId,
+          email: recipient.email,
+          reason: (error as Error)?.message,
+        });
+        allowed.push(recipient.email);
+      }
+    }
+
+    return Array.from(new Set(allowed.map((email) => email.trim().toLowerCase())));
+  }
+
+  private async sendToProjectRecipients(
+    transporter: nodemailer.Transporter,
+    from: string,
+    recipients: string[],
+    subject: string,
+    html: string,
+  ): Promise<{ delivered: number; failed: Array<{ email: string; reason: string }> }> {
+    let delivered = 0;
+    const failed: Array<{ email: string; reason: string }> = [];
+
+    for (const recipient of recipients) {
+      try {
+        await this.sendWithRetry(transporter, {
+          from,
+          to: recipient,
+          subject,
+          html,
+        });
+        delivered += 1;
+      } catch (error) {
+        failed.push({
+          email: recipient,
+          reason: (error as Error)?.message || 'unknown error',
+        });
+      }
+    }
+
+    return { delivered, failed };
+  }
+
+  /**
+   * Fetch recipient profile for an individual meeting.
+   */
+  private async getUserRecipient(userId: string): Promise<{ email: string; name: string } | null> {
+    try {
+      const user = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { email: true, name: true },
+      });
+
+      if (!user?.email) {
+        return null;
+      }
+
+      return {
+        email: user.email.toLowerCase(),
+        name: user.name || 'there',
+      };
+    } catch (error) {
+      logger.warn('[Email] Failed to fetch individual recipient:', error);
+      return null;
+    }
+  }
+
+  private resolveGreeting(name?: string, isTeam = false): string {
+    if (isTeam) {
+      return 'Hi Team,';
+    }
+    return `Hi ${escapeHtml(name || 'there')},`;
+  }
+
+  private formatDateTime(value?: string): string {
+    if (!value) return 'Not available';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return 'Not available';
+    return date.toLocaleString('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+
+  private async sendWithRetry(
+    transporter: nodemailer.Transporter,
+    mailOptions: nodemailer.SendMailOptions,
+    maxAttempts = 3,
+  ): Promise<void> {
+    let lastError: unknown;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        await transporter.sendMail(mailOptions);
+        return;
+      } catch (error) {
+        lastError = error;
+        if (attempt < maxAttempts) {
+          const delayMs = attempt * 1000;
+          logger.warn('[Email] Send failed, retrying...', {
+            attempt,
+            maxAttempts,
+            delayMs,
+            reason: (error as Error)?.message,
+          });
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
+      }
+    }
+
+    throw lastError;
+  }
+
   /**
    * Render a clean, professional HTML email for the meeting summary.
    */
-  private buildHtmlBody(data: MeetingSummaryEmailData): string {
+  private buildHtmlBody(data: MeetingSummaryEmailData, greeting: string, meetingType: 'PROJECT' | 'INDIVIDUAL'): string {
     const priorityBadge = (p?: string) => {
       const colors: Record<string, string> = {
         high: '#dc2626',
@@ -92,7 +236,7 @@ class EmailService {
       return `<span style="background:${color};color:#fff;font-size:11px;padding:2px 6px;border-radius:3px;margin-left:6px;text-transform:uppercase;">${p}</span>`;
     };
 
-    const keyPointsHtml = data.keyPoints.length
+    const keyPointsHtml = (data.keyPoints || []).length
       ? data.keyPoints
           .map(
             (pt) =>
@@ -101,7 +245,7 @@ class EmailService {
           .join('')
       : '<li style="color:#6b7280;">No key points recorded.</li>';
 
-    const decisionsHtml = data.decisions.length
+    const decisionsHtml = (data.decisions || []).length
       ? data.decisions
           .map((d) => {
             const participants =
@@ -121,7 +265,7 @@ class EmailService {
           .join('')
       : '<p style="color:#6b7280;">No decisions recorded.</p>';
 
-    const actionItemsHtml = data.actionItems.length
+    const actionItemsHtml = (data.actionItems || []).length
       ? data.actionItems
           .map((a) => {
             const owner = a.owner
@@ -140,6 +284,16 @@ class EmailService {
           })
           .join('')
       : '<p style="color:#6b7280;">No action items recorded.</p>';
+
+    const participantsHtml = (data.participants || []).length
+      ? `<ul style="margin:0;padding-left:20px;">${(data.participants || [])
+          .map((p) => `<li style="margin-bottom:6px;color:#374151;">${escapeHtml(p)}</li>`)
+          .join('')}</ul>`
+      : '<p style="color:#6b7280;margin:0;">Not available</p>';
+
+    const meetingScope = meetingType === 'PROJECT'
+      ? `Project: ${escapeHtml(data.projectName || 'N/A')}`
+      : 'Meeting Type: Individual';
 
     return `
 <!DOCTYPE html>
@@ -160,7 +314,42 @@ class EmailService {
             <td style="background:linear-gradient(135deg,#4f46e5 0%,#7c3aed 100%);padding:28px 32px;">
               <p style="margin:0;font-size:13px;color:#c4b5fd;letter-spacing:1px;text-transform:uppercase;">BrieflyAI · Meeting Summary</p>
               <h1 style="margin:8px 0 0;font-size:22px;color:#ffffff;font-weight:700;">${escapeHtml(data.meetingTitle)}</h1>
-              <p style="margin:6px 0 0;font-size:14px;color:#ddd6fe;">Project: ${escapeHtml(data.projectName)}</p>
+              <p style="margin:6px 0 0;font-size:14px;color:#ddd6fe;">${meetingScope}</p>
+            </td>
+          </tr>
+
+          <!-- Greeting -->
+          <tr>
+            <td style="padding:24px 32px 0;">
+              <p style="margin:0;font-size:15px;color:#111827;">${greeting}</p>
+              <p style="margin:8px 0 0;font-size:14px;color:#4b5563;line-height:1.6;">
+                Your meeting has been processed successfully. Please find the summary details below.
+              </p>
+            </td>
+          </tr>
+
+          <!-- Meeting Metadata -->
+          <tr>
+            <td style="padding:20px 32px 0;">
+              <h2 style="margin:0 0 10px;font-size:16px;color:#111827;border-bottom:2px solid #e5e7eb;padding-bottom:8px;">📌 Meeting Details</h2>
+              <table width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;color:#374151;line-height:1.7;">
+                <tr>
+                  <td style="padding:2px 0;width:160px;"><strong>Meeting Title</strong></td>
+                  <td style="padding:2px 0;">${escapeHtml(data.meetingTitle || 'Untitled Meeting')}</td>
+                </tr>
+                <tr>
+                  <td style="padding:2px 0;"><strong>Date & Time</strong></td>
+                  <td style="padding:2px 0;">${escapeHtml(this.formatDateTime(data.meetingDateTime))}</td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Participants -->
+          <tr>
+            <td style="padding:20px 32px 0;">
+              <h2 style="margin:0 0 10px;font-size:16px;color:#111827;border-bottom:2px solid #e5e7eb;padding-bottom:8px;">👥 Participants</h2>
+              ${participantsHtml}
             </td>
           </tr>
 
@@ -168,7 +357,7 @@ class EmailService {
           <tr>
             <td style="padding:28px 32px 0;">
               <h2 style="margin:0 0 10px;font-size:16px;color:#111827;border-bottom:2px solid #e5e7eb;padding-bottom:8px;">📋 Executive Summary</h2>
-              <p style="margin:0;color:#374151;line-height:1.7;font-size:15px;">${escapeHtml(data.executiveSummary)}</p>
+              <p style="margin:0;color:#374151;line-height:1.7;font-size:15px;">${escapeHtml(data.executiveSummary || 'No summary available')}</p>
             </td>
           </tr>
 
@@ -199,9 +388,12 @@ class EmailService {
           <!-- Footer -->
           <tr>
             <td style="padding:28px 32px;margin-top:8px;border-top:1px solid #e5e7eb;">
+              <p style="margin:0 0 8px;font-size:14px;color:#374151;text-align:left;line-height:1.6;">
+                Best regards,<br/>BrieflyAI Assistant
+              </p>
               <p style="margin:0;font-size:12px;color:#9ca3af;text-align:center;">
                 This email was automatically generated by <strong>BrieflyAI</strong> after your meeting was processed.<br/>
-                You are receiving this because you are a member of the <em>${escapeHtml(data.projectName)}</em> project.
+                You are receiving this notification based on your meeting participation settings.
               </p>
             </td>
           </tr>
@@ -221,11 +413,31 @@ class EmailService {
    * - Silently skips if the project has no members.
    * - Never throws – email failure must NOT break the main processing flow.
    */
+  async sendMeetingSummaryEmail(projectId: string, data: MeetingSummaryEmailData): Promise<void>;
+  async sendMeetingSummaryEmail(input: MeetingSummaryEmailInput): Promise<void>;
   async sendMeetingSummaryEmail(
-    projectId: string,
-    data: MeetingSummaryEmailData
+    projectIdOrInput: string | MeetingSummaryEmailInput,
+    dataArg?: MeetingSummaryEmailData
   ): Promise<void> {
     try {
+      let input: MeetingSummaryEmailInput;
+
+      // Backward compatibility: existing callers pass (projectId, data)
+      if (typeof projectIdOrInput === 'string') {
+        if (!dataArg) {
+          logger.warn('[Email] Missing email data payload for project notification');
+          return;
+        }
+
+        input = {
+          meetingType: 'PROJECT',
+          projectId: projectIdOrInput,
+          data: dataArg,
+        };
+      } else {
+        input = projectIdOrInput;
+      }
+
       const transporter = this.createTransporter();
       if (!transporter) {
         logger.warn(
@@ -234,30 +446,96 @@ class EmailService {
         return;
       }
 
-      const recipients = await this.getProjectRecipients(projectId);
+      let recipients: string[] = [];
+      let greetingName = input.recipientName;
+
+      if (input.meetingType === 'PROJECT') {
+        if (!input.projectId) {
+          logger.warn('[Email] Missing projectId for project meeting email');
+          return;
+        }
+        const projectRecipients = await this.getProjectRecipients(input.projectId);
+        recipients = await this.filterRecipientsByPreference(projectRecipients);
+      } else {
+        if (!input.userId) {
+          logger.warn('[Email] Missing userId for individual meeting email');
+          return;
+        }
+
+        const enabled = await userPreferencesService.isEmailSummaryEnabled(input.userId);
+        if (!enabled) {
+          logger.info('[Email] Individual summary email disabled by user preference', {
+            userId: input.userId,
+            meetingId: input.data.meetingId,
+          });
+          return;
+        }
+
+        const userRecipient = await this.getUserRecipient(input.userId);
+        if (userRecipient) {
+          recipients = [userRecipient.email];
+          greetingName = greetingName || userRecipient.name;
+        }
+      }
+
       if (recipients.length === 0) {
-        logger.info('[Email] No project members found – skipping email notification', {
-          projectId,
-          meetingId: data.meetingId,
+        logger.info('[Email] No recipients found – skipping email notification', {
+          projectId: input.projectId,
+          userId: input.userId,
+          meetingId: input.data.meetingId,
         });
         return;
       }
 
-      const htmlBody = this.buildHtmlBody(data);
+      const htmlBody = this.buildHtmlBody(
+        input.data,
+        this.resolveGreeting(greetingName, input.meetingType === 'PROJECT'),
+        input.meetingType,
+      );
       const fromAddress =
         process.env.SMTP_FROM ||
         `"BrieflyAI" <${process.env.SMTP_USER}>`;
 
-      await transporter.sendMail({
-        from: fromAddress,
-        to: recipients,             // nodemailer accepts string[] for bulk sending
-        subject: `Meeting Summary – ${data.projectName}`,
-        html: htmlBody,
-      });
+      const subject = `Meeting Summary - ${input.data.meetingTitle || 'Untitled Meeting'}`;
+
+      if (input.meetingType === 'PROJECT') {
+        const result = await this.sendToProjectRecipients(
+          transporter,
+          fromAddress,
+          recipients,
+          subject,
+          htmlBody,
+        );
+
+        logger.info('[Email] Project summary delivery result', {
+          meetingId: input.data.meetingId,
+          projectId: input.projectId,
+          requestedRecipients: recipients.length,
+          delivered: result.delivered,
+          failed: result.failed.length,
+        });
+
+        if (result.failed.length > 0) {
+          logger.warn('[Email] Some project summary emails failed', {
+            meetingId: input.data.meetingId,
+            projectId: input.projectId,
+            failedRecipients: result.failed,
+          });
+        }
+      } else {
+        await this.sendWithRetry(transporter, {
+          from: fromAddress,
+          to: recipients,
+          subject,
+          html: htmlBody,
+        });
+      }
 
       logger.info('[Email] ✅ Meeting summary email delivered', {
-        meetingId: data.meetingId,
-        projectId,
+        meetingId: input.data.meetingId,
+        projectId: input.projectId,
+        userId: input.userId,
+        meetingType: input.meetingType,
         recipientCount: recipients.length,
       });
     } catch (error) {

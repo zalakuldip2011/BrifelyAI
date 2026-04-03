@@ -7,6 +7,7 @@ import knowledgeRoutes from './knowledge.routes';
 import dashboardRoutes from './dashboard.routes';
 import actionRoutes from './action.routes';
 import decisionRoutes from './decision.routes';
+import invitationRoutes from './invitation.routes';
 
 const router = Router();
 
@@ -39,6 +40,7 @@ router.use('/knowledge', knowledgeRoutes);
 router.use('/dashboard', dashboardRoutes);
 router.use('/actions', actionRoutes);
 router.use('/decisions', decisionRoutes);
+router.use('/invitations', invitationRoutes);
 
 router.get('/health', (_req, res) => {
   res.json({

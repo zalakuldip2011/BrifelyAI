@@ -112,11 +112,28 @@ class MeetingService {
   /**
    * Get meeting by ID
    */
-  async getById(meetingId: string, userId: string): Promise<Meeting | null> {
+  async getById(meetingId: string, userId: string, userEmail?: string): Promise<Meeting | null> {
+    const normalizedEmail = userEmail?.toLowerCase();
+
     return prisma.meeting.findFirst({
       where: {
         id: meetingId,
-        userId,
+        OR: [
+          { userId },
+          ...(normalizedEmail
+            ? [
+                {
+                  project: {
+                    members: {
+                      some: {
+                        email: normalizedEmail,
+                      },
+                    },
+                  },
+                },
+              ]
+            : []),
+        ],
       },
       include: {
         project: {
@@ -145,11 +162,28 @@ class MeetingService {
   /**
    * Get all meetings for a project
    */
-  async getByProject(projectId: string, userId: string): Promise<Meeting[]> {
+  async getByProject(projectId: string, userId: string, userEmail?: string): Promise<Meeting[]> {
+    const normalizedEmail = userEmail?.toLowerCase();
+
     return prisma.meeting.findMany({
       where: {
         projectId,
-        userId,
+        OR: [
+          { userId },
+          ...(normalizedEmail
+            ? [
+                {
+                  project: {
+                    members: {
+                      some: {
+                        email: normalizedEmail,
+                      },
+                    },
+                  },
+                },
+              ]
+            : []),
+        ],
       },
       orderBy: {
         updatedAt: 'desc',
@@ -168,12 +202,57 @@ class MeetingService {
   /**
    * Get all meetings for a user
    */
-  async getByUser(userId: string, limit?: number, meetingType?: MeetingType): Promise<Meeting[]> {
+  async getByUser(userId: string, userEmail?: string, limit?: number, meetingType?: MeetingType): Promise<Meeting[]> {
+    const normalizedEmail = userEmail?.toLowerCase();
+
+    const where =
+      meetingType === 'INDIVIDUAL'
+        ? {
+            userId,
+            meetingType,
+          }
+        : meetingType === 'PROJECT'
+          ? {
+              meetingType,
+              OR: [
+                { userId },
+                ...(normalizedEmail
+                  ? [
+                      {
+                        project: {
+                          members: {
+                            some: {
+                              email: normalizedEmail,
+                            },
+                          },
+                        },
+                      },
+                    ]
+                  : []),
+              ],
+            }
+          : {
+              OR: [
+                { userId },
+                ...(normalizedEmail
+                  ? [
+                      {
+                        meetingType: 'PROJECT' as MeetingType,
+                        project: {
+                          members: {
+                            some: {
+                              email: normalizedEmail,
+                            },
+                          },
+                        },
+                      },
+                    ]
+                  : []),
+              ],
+            };
+
     return prisma.meeting.findMany({
-      where: {
-        userId,
-        ...(meetingType ? { meetingType } : {}),
-      },
+      where,
       orderBy: {
         updatedAt: 'desc',
       },

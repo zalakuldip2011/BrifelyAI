@@ -1,14 +1,12 @@
--- Enable pgvector extension (idempotent)
-CREATE EXTENSION IF NOT EXISTS vector;
-
--- Create meeting_chunks table with pgvector column
+-- Create meeting_chunks table with JSON embedding payload.
+-- This keeps the feature working even when pgvector extension is unavailable.
 CREATE TABLE IF NOT EXISTS "meeting_chunks" (
     "id"         TEXT        NOT NULL,
     "meetingId"  TEXT        NOT NULL,
     "projectId"  TEXT        NOT NULL,
     "chunkIndex" INTEGER     NOT NULL,
     "content"    TEXT        NOT NULL,
-    "embedding"  vector(1536) NOT NULL,
+    "embedding"  JSONB       NOT NULL,
     "createdAt"  TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "meeting_chunks_pkey" PRIMARY KEY ("id")
@@ -27,9 +25,4 @@ ALTER TABLE "meeting_chunks"
     FOREIGN KEY ("meetingId") REFERENCES "meetings"("id")
     ON DELETE CASCADE ON UPDATE CASCADE;
 
--- HNSW index for fast approximate nearest-neighbour search
--- (much faster than brute-force for >1 000 rows)
-CREATE INDEX IF NOT EXISTS "meeting_chunks_embedding_idx"
-    ON "meeting_chunks"
-    USING hnsw ("embedding" vector_l2_ops)
-    WITH (m = 16, ef_construction = 64);
+-- Note: vector index intentionally omitted for compatibility.

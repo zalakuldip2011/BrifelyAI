@@ -25,7 +25,7 @@ app.use(requestSizeLimit(10 * 1024 * 1024)); // 10MB max
 
 // CORS configuration - allow multiple origins in development
 const allowedOrigins = config.nodeEnv === 'development' 
-  ? ['http://localhost:3000', 'http://localhost:3001'] 
+  ? ['http://localhost:3000', 'http://localhost:3001', 'http://localhost:3100'] 
   : [config.cors.origin];
 
 app.use(cors({

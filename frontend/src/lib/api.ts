@@ -1,4 +1,4 @@
-import { Project, ProjectStats, Meeting, ProjectMember } from '@/types'
+import { Project, ProjectStats, Meeting, ProjectMember, ProjectJoinRequest } from '@/types'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api'
 
@@ -103,6 +103,12 @@ export const authApi = {
   updateProfile: (data: { name?: string; email?: string }) =>
     api.put<{ id: string; name: string; email: string }>('/auth/profile', data),
 
+  getPreferences: () =>
+    api.get<{ emailSummaryEnabled: boolean }>('/auth/preferences'),
+
+  updatePreferences: (data: { emailSummaryEnabled: boolean }) =>
+    api.put<{ emailSummaryEnabled: boolean }>('/auth/preferences', data),
+
   changePassword: (data: { currentPassword: string; newPassword: string }) =>
     api.put<{ message: string }>('/auth/password', data),
 
@@ -131,7 +137,7 @@ export const projectsApi = {
     api.get<ProjectStats>(`/projects/${id}/stats`),
 
   addMember: (projectId: string, email: string) =>
-    api.post<ProjectMember>(`/projects/${projectId}/members`, { email }),
+    api.post<ProjectJoinRequest>(`/projects/${projectId}/members`, { email }),
 
   removeMember: (projectId: string, userId: string) =>
     api.delete<{ removedUserId: string; projectId: string }>(`/projects/${projectId}/members/${userId}`),
@@ -208,4 +214,27 @@ export const knowledgeApi = {
   
   regenerateEmbeddings: (projectId: string) =>
     api.post<{ status: string; projectId: string }>(`/knowledge/project/${projectId}/regenerate`, {}),
+}
+
+// Invitations API
+export const invitationsApi = {
+  getInvitations: (status?: string) => {
+    const params = status ? `?status=${status}` : ''
+    return api.get<any[]>(`/invitations${params}`)
+  },
+
+  createInvitation: (projectId: string, receiverId: string) =>
+    api.post<any>('/invitations', { projectId, receiverId }),
+
+  acceptInvitation: (invitationId: string) =>
+    api.post<any>(`/invitations/${invitationId}/accept`, {}),
+
+  rejectInvitation: (invitationId: string) =>
+    api.post<any>(`/invitations/${invitationId}/reject`, {}),
+
+  cancelInvitation: (invitationId: string) =>
+    api.delete<{ message: string }>(`/invitations/${invitationId}`),
+
+  getSentInvitations: (projectId: string) =>
+    api.get<any[]>(`/invitations/project/${projectId}/sent`),
 }

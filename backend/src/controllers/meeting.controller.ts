@@ -129,7 +129,7 @@ export const getBotStatus = async (
     const { id } = req.params as MeetingIdInput;
     const userId = req.user!.id;
 
-    const meeting = await meetingService.getById(id, userId);
+    const meeting = await meetingService.getById(id, userId, req.user!.email);
     if (!meeting) {
       return errorResponse(res, 'Meeting not found', 404);
     }
@@ -171,10 +171,10 @@ export const getMeetings = async (
 
     let meetings;
     if (projectId) {
-      meetings = await meetingService.getByProject(projectId, userId);
+      meetings = await meetingService.getByProject(projectId, userId, req.user!.email);
     } else {
       const type = meetingType as 'PROJECT' | 'INDIVIDUAL' | undefined;
-      meetings = await meetingService.getByUser(userId, limit ? parseInt(limit) : undefined, type);
+      meetings = await meetingService.getByUser(userId, req.user!.email, limit ? parseInt(limit) : undefined, type);
     }
 
     return successResponse(res, meetings);
@@ -195,7 +195,7 @@ export const getMeeting = async (
     const { id } = req.params as MeetingIdInput;
     const userId = req.user!.id;
 
-    const meeting = await meetingService.getById(id, userId);
+    const meeting = await meetingService.getById(id, userId, req.user!.email);
     if (!meeting) {
       return errorResponse(res, 'Meeting not found', 404);
     }

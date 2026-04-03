@@ -11,6 +11,18 @@ interface ProjectMemberView {
   addedAt: Date;
 }
 
+interface ProjectInvitationView {
+  id: string;
+  projectId: string;
+  receiverId: string;
+  receiverEmail: string;
+  status: 'PENDING' | 'ACCEPTED' | 'REJECTED';
+  expiresAt: Date | null;
+  createdAt: Date;
+  projectName: string;
+  senderName: string;
+}
+
 export class ProjectService {
   private static hasProjectMemberUserIdColumn: boolean | null = null;
 
@@ -86,104 +98,8 @@ export class ProjectService {
     return project;
   }
 
-  static async addMember(userId: string, projectId: string, email: string): Promise<ProjectMemberView> {
-    const normalizedEmail = email.trim().toLowerCase();
-    const supportsUserId = await this.supportsProjectMemberUserId();
-
-    const project = await prisma.project.findUnique({
-      where: { id: projectId },
-      select: {
-        id: true,
-        userId: true,
-        user: {
-          select: {
-            email: true,
-          },
-        },
-      },
-    });
-
-    if (!project) {
-      throw new Error('Project not found');
-    }
-
-    if (project.userId !== userId) {
-      throw new Error('FORBIDDEN');
-    }
-
-    if (project.user?.email) {
-      if (supportsUserId) {
-        await prisma.$executeRaw(
-          Prisma.sql`
-            INSERT INTO "project_members" ("id", "projectId", "userId", "email", "role", "addedAt")
-            VALUES (gen_random_uuid()::text, ${projectId}, ${project.userId}, ${project.user.email.toLowerCase()}, 'OWNER'::"ProjectMemberRole", NOW())
-            ON CONFLICT ("projectId", "email")
-            DO UPDATE SET "role" = 'OWNER'::"ProjectMemberRole", "userId" = ${project.userId}
-          `
-        );
-      } else {
-        await prisma.$executeRaw(
-          Prisma.sql`
-            INSERT INTO "project_members" ("id", "projectId", "email", "role", "addedAt")
-            VALUES (gen_random_uuid()::text, ${projectId}, ${project.user.email.toLowerCase()}, 'OWNER'::"ProjectMemberRole", NOW())
-            ON CONFLICT ("projectId", "email")
-            DO UPDATE SET "role" = 'OWNER'::"ProjectMemberRole"
-          `
-        );
-      }
-    }
-
-    const invitedUser = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-      select: { id: true },
-    });
-
-    const existing = supportsUserId
-      ? await prisma.$queryRaw<Array<{ id: string }>>(
-          Prisma.sql`
-            SELECT "id"
-            FROM "project_members"
-            WHERE "projectId" = ${projectId}
-              AND (
-                "email" = ${normalizedEmail}
-                OR (${invitedUser?.id ?? null} IS NOT NULL AND "userId" = ${invitedUser?.id ?? null})
-              )
-            LIMIT 1
-          `
-        )
-      : await prisma.$queryRaw<Array<{ id: string }>>(
-          Prisma.sql`
-            SELECT "id"
-            FROM "project_members"
-            WHERE "projectId" = ${projectId}
-              AND "email" = ${normalizedEmail}
-            LIMIT 1
-          `
-        );
-
-    if (existing.length > 0) {
-      throw new Error('MEMBER_EXISTS');
-    }
-
-    const inserted = supportsUserId
-      ? await prisma.$queryRaw<Array<ProjectMemberView>>(
-          Prisma.sql`
-            INSERT INTO "project_members" ("id", "projectId", "userId", "email", "role", "addedAt")
-            VALUES (gen_random_uuid()::text, ${projectId}, ${invitedUser?.id ?? null}, ${normalizedEmail}, 'MEMBER'::"ProjectMemberRole", NOW())
-            RETURNING "id", "projectId", "userId", "email", "role", "addedAt"
-          `
-        )
-      : await prisma.$queryRaw<Array<ProjectMemberView>>(
-          Prisma.sql`
-            INSERT INTO "project_members" ("id", "projectId", "email", "role", "addedAt")
-            VALUES (gen_random_uuid()::text, ${projectId}, ${normalizedEmail}, 'MEMBER'::"ProjectMemberRole", NOW())
-            RETURNING "id", "projectId", "email", "role", "addedAt"
-          `
-        );
-
-    const member = inserted[0];
-
-    return member;
+  static async addMember(userId: string, projectId: string, email: string): Promise<ProjectInvitationView> {
+    return this.addMemberByEmail(userId, projectId, email);
   }
 
   static async listMembers(userId: string, projectId: string): Promise<ProjectMemberView[]> {
@@ -234,6 +150,13 @@ export class ProjectService {
       where: {
         OR: [
           { userId },
+          {
+            members: {
+              some: {
+                userId,
+              },
+            },
+          },
           requesterEmail
             ? {
                 members: {
@@ -271,6 +194,13 @@ export class ProjectService {
         id: projectId,
         OR: [
           { userId },
+          {
+            members: {
+              some: {
+                userId,
+              },
+            },
+          },
           requesterEmail
             ? {
                 members: {
@@ -367,6 +297,13 @@ export class ProjectService {
         id: projectId,
         OR: [
           { userId },
+          {
+            members: {
+              some: {
+                userId,
+              },
+            },
+          },
           requesterEmail
             ? {
                 members: {
@@ -409,7 +346,7 @@ export class ProjectService {
     return stats;
   }
 
-  static async addMemberByEmail(userId: string, projectId: string, email: string): Promise<ProjectMemberView> {
+  static async addMemberByEmail(userId: string, projectId: string, email: string): Promise<ProjectInvitationView> {
     const normalizedEmail = email.trim().toLowerCase();
     const supportsUserId = await this.supportsProjectMemberUserId();
 
@@ -417,7 +354,13 @@ export class ProjectService {
       where: { id: projectId },
       select: {
         id: true,
+        name: true,
         userId: true,
+        user: {
+          select: {
+            name: true,
+          },
+        },
       },
     });
 
@@ -442,8 +385,7 @@ export class ProjectService {
       throw new Error('CANNOT_ADD_SELF');
     }
 
-    try {
-      const member = await prisma.$transaction(async (tx) => {
+    const invitation = await prisma.$transaction(async (tx) => {
         const existing = supportsUserId
           ? await tx.$queryRaw<Array<{ id: string }>>(
               Prisma.sql`
@@ -468,43 +410,52 @@ export class ProjectService {
           throw new Error('MEMBER_EXISTS');
         }
 
-        const inserted = supportsUserId
-          ? await tx.$queryRaw<Array<ProjectMemberView>>(
-              Prisma.sql`
-                INSERT INTO "project_members" ("id", "projectId", "userId", "email", "role", "addedAt")
-                VALUES (gen_random_uuid()::text, ${projectId}, ${user.id}, ${normalizedEmail}, 'MEMBER'::"ProjectMemberRole", NOW())
-                RETURNING "id", "projectId", "userId", "email", "role", "addedAt"
-              `
-            )
-          : await tx.$queryRaw<Array<ProjectMemberView>>(
-              Prisma.sql`
-                INSERT INTO "project_members" ("id", "projectId", "email", "role", "addedAt")
-                VALUES (gen_random_uuid()::text, ${projectId}, ${normalizedEmail}, 'MEMBER'::"ProjectMemberRole", NOW())
-                RETURNING "id", "projectId", "email", "role", "addedAt"
-              `
-            );
+        const existingInvitation = await tx.projectInvitation.findUnique({
+          where: {
+            projectId_receiverId: {
+              projectId,
+              receiverId: user.id,
+            },
+          },
+        });
 
-        return inserted[0];
+        if (existingInvitation?.status === 'PENDING') {
+          throw new Error('INVITATION_PENDING');
+        }
+
+        const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+        if (existingInvitation) {
+          return tx.projectInvitation.update({
+            where: { id: existingInvitation.id },
+            data: {
+              status: 'PENDING',
+              senderId: userId,
+              expiresAt,
+            },
+          });
+        }
+
+        return tx.projectInvitation.create({
+          data: {
+            projectId,
+            senderId: userId,
+            receiverId: user.id,
+            expiresAt,
+          },
+        });
       });
 
-      return {
-        ...member,
-        userId: user.id,
-      };
-    } catch (error) {
-      if (error instanceof Error && error.message === 'MEMBER_EXISTS') {
-        throw error;
-      }
-
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
-      ) {
-        throw new Error('MEMBER_EXISTS');
-      }
-
-      throw error;
-    }
+    return {
+      id: invitation.id,
+      projectId: invitation.projectId,
+      receiverId: invitation.receiverId,
+      receiverEmail: normalizedEmail,
+      status: invitation.status as 'PENDING' | 'ACCEPTED' | 'REJECTED',
+      expiresAt: invitation.expiresAt,
+      createdAt: invitation.createdAt,
+      projectName: project.name,
+      senderName: project.user?.name || 'Project owner',
+    };
   }
 
   static async removeMember(requesterId: string, projectId: string, targetUserId: string) {

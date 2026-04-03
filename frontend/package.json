@@ -3,9 +3,12 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "clean": "node -e \"const fs=require('fs'); fs.rmSync('.next',{ recursive:true, force:true });\"",
+    "predev": "npm run clean",
+    "dev": "next dev -p 3100",
+    "prebuild": "npm run clean",
     "build": "next build",
-    "start": "next start",
+    "start": "next start -p 3100",
     "lint": "next lint"
   },
   "dependencies": {

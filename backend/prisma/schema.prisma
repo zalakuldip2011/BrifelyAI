@@ -8,53 +8,51 @@ datasource db {
 }
 
 model User {
-  id        String    @id @default(uuid())
-  name      String
-  email     String    @unique
-  password  String
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-  projects  Project[]
-  memberships ProjectMember[]
-  meetings  Meeting[]
-  actions   Action[]
+  id                 String              @id @default(uuid())
+  name               String
+  email              String              @unique
+  password           String
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  actions            Action[]
+  meetings           Meeting[]
+  projects           Project[]
+  projectMemberships ProjectMember[]
+  sentInvitations    ProjectInvitation[] @relation("SentInvitations")
+  receivedInvitations ProjectInvitation[] @relation("ReceivedInvitations")
+  notifications      Notification[]
 
   @@map("users")
 }
 
 model Project {
-  id          String      @id @default(uuid())
+  id          String          @id @default(uuid())
   userId      String
   name        String
   description String?
-  createdAt   DateTime    @default(now())
-  updatedAt   DateTime    @updatedAt
-  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-  meetings    Meeting[]
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
   actions     Action[]
   decisions   Decision[]
   embeddings  Embedding[]
+  meetings    Meeting[]
   members     ProjectMember[]
+  invitations ProjectInvitation[]
+  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@map("projects")
 }
 
-enum ProjectMemberRole {
-  OWNER
-  MEMBER
-}
-
 model ProjectMember {
   id        String            @id @default(uuid())
   projectId String
-  userId    String?
   email     String
   role      ProjectMemberRole @default(MEMBER)
   addedAt   DateTime          @default(now())
-
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  user    User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String?
+  project   Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user      User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@unique([projectId, email])
   @@unique([projectId, userId])
@@ -64,54 +62,79 @@ model ProjectMember {
   @@map("project_members")
 }
 
-enum MeetingStatus {
-  SCHEDULED
-  PENDING
-  RECORDING
-  COMPLETED
-  TRANSCRIBED
-  PROCESSING
-  PROCESSED
-  FAILED
+model ProjectInvitation {
+  id         String           @id @default(uuid())
+  projectId  String
+  senderId   String
+  receiverId String
+  expiresAt  DateTime?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+  status     InvitationStatus @default(PENDING)
+  project    Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  sender     User             @relation("SentInvitations", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver   User             @relation("ReceivedInvitations", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, receiverId])
+  @@index([projectId])
+  @@index([receiverId])
+  @@index([senderId])
+  @@index([status])
+  @@map("project_invitations")
 }
 
-enum MeetingType {
-  PROJECT
-  INDIVIDUAL
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String
+  title     String
+  message   String
+  data      Json?
+  read      Boolean          @default(false)
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+  type      NotificationType
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([read])
+  @@index([type])
+  @@index([createdAt])
+  @@map("notifications")
 }
 
 model Meeting {
-  id              String         @id @default(uuid())
-  projectId       String?
-  userId          String
-  meetingType     MeetingType    @default(PROJECT)
-  recallBotId     String?        @unique
-  meetingUrl      String?
-  title           String         @default("Untitled Meeting")
-  transcript      String?        @db.Text
-  transcriptJson  Json?
-  summary         String?        @db.Text
-  keyPoints       String[]
-  risks           String[]
-  opportunities   String[]
-  sentiment       String?
+  id                  String        @id @default(uuid())
+  projectId           String?
+  userId              String
+  recallBotId         String?       @unique
+  meetingUrl          String?
+  title               String        @default("Untitled Meeting")
+  transcript          String?
+  transcriptJson      Json?
+  summary             String?
+  keyPoints           String[]
+  risks               String[]
+  opportunities       String[]
+  analytics           Json?
+  speakersData        Json?
+  videoUrl            String?
+  duration            Int?
+  status              MeetingStatus @default(PENDING)
+  scheduledAt         DateTime?
+  processedAt         DateTime?
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+  meetingType         MeetingType   @default(PROJECT)
+  sentiment           String?
   detectedMeetingType String?
-  meetingContext   Json?
-  openQuestions    String[]
-  analytics       Json?
-  speakersData    Json?
-  videoUrl        String?
-  duration        Int?
-  status          MeetingStatus  @default(PENDING)
-  scheduledAt     DateTime?
-  processedAt     DateTime?
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
-  project         Project?       @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  actions         Action[]
-  decisions       Decision[]
-  chunks          MeetingChunk[]
+  meetingContext      Json?
+  openQuestions       String[]
+  actions             Action[]
+  decisions           Decision[]
+  chunks              MeetingChunk[]
+  project             Project?      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user                User          @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([projectId])
   @@index([userId])
@@ -127,7 +150,7 @@ model MeetingChunk {
   projectId  String
   chunkIndex Int
   content    String   @db.Text
-  embedding  Unsupported("vector(1536)")
+  embedding  Json
   createdAt  DateTime @default(now())
 
   meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
@@ -138,21 +161,21 @@ model MeetingChunk {
 }
 
 model Action {
-  id         String   @id @default(uuid())
+  id         String    @id @default(uuid())
   meetingId  String
-  projectId  String?
-  userId     String
-  title      String
-  assignedTo String?
-  dueDate    DateTime?
-  status     String   @default("PENDING")
-  context    String?  @db.Text
+  status     String    @default("PENDING")
   confidence Float?
-  createdAt  DateTime @default(now())
-  project    Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  updatedAt  DateTime @updatedAt
-  meeting    Meeting  @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  assignedTo String?
+  context    String?
+  dueDate    DateTime?
+  projectId  String?
+  title      String
+  userId     String
+  meeting    Meeting   @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  project    Project?  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([meetingId])
   @@index([projectId])
@@ -164,13 +187,13 @@ model Action {
 model Decision {
   id           String   @id @default(uuid())
   meetingId    String
-  projectId    String?
-  title        String
-  description  String?  @db.Text
-  participants String?
-  confidence   Float?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
+  confidence   Float?
+  description  String?
+  participants String?
+  projectId    String?
+  title        String
   meeting      Meeting  @relation(fields: [meetingId], references: [id], onDelete: Cascade)
   project      Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
@@ -185,11 +208,45 @@ model Embedding {
   vector        Json
   referenceType String
   referenceId   String
-  content       String   @db.Text
+  content       String
   createdAt     DateTime @default(now())
   project       Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@index([projectId])
   @@index([referenceType, referenceId])
   @@map("embeddings")
+}
+
+enum ProjectMemberRole {
+  OWNER
+  MEMBER
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+}
+
+enum NotificationType {
+  INVITATION
+  MEMBER_ADDED
+  MEMBER_REMOVED
+  MEETING_SUMMARY
+}
+
+enum MeetingStatus {
+  PENDING
+  RECORDING
+  TRANSCRIBED
+  PROCESSING
+  PROCESSED
+  FAILED
+  COMPLETED
+  SCHEDULED
+}
+
+enum MeetingType {
+  PROJECT
+  INDIVIDUAL
 }

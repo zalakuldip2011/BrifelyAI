@@ -28,6 +28,16 @@ export interface ProjectMember {
   addedAt: string
 }
 
+export interface ProjectJoinRequest {
+  id: string
+  projectId: string
+  receiverId: string
+  receiverEmail: string
+  status: 'PENDING' | 'ACCEPTED' | 'REJECTED'
+  expiresAt?: string | null
+  createdAt: string
+}
+
 export type MeetingStatus = 'SCHEDULED' | 'PENDING' | 'RECORDING' | 'COMPLETED' | 'TRANSCRIBED' | 'PROCESSING' | 'PROCESSED' | 'FAILED'
 export type MeetingType = 'PROJECT' | 'INDIVIDUAL'
 
@@ -105,10 +115,14 @@ export interface SpeakerStats {
 export interface Action {
   id: string
   meetingId: string
-  task: string
+  title: string
+  assignedTo?: string | null
+  dueDate?: string | null
+  status: string
+  // Legacy aliases kept for backward compatibility with older UI code.
+  task?: string
   owner?: string
   deadline?: string
-  status: 'pending' | 'in-progress' | 'completed'
   confidence?: number
   createdAt: string
   updatedAt: string
@@ -117,7 +131,10 @@ export interface Action {
 export interface Decision {
   id: string
   meetingId: string
-  decisionText: string
+  title: string
+  description?: string | null
+  // Legacy aliases kept for backward compatibility with older UI code.
+  decisionText?: string
   context?: string
   createdAt: string
   updatedAt: string

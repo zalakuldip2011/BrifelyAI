@@ -1,5 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { AuthService } from '../services/auth.service';
+import { userPreferencesService } from '../services/userPreferences.service';
+import { notificationService } from '../services/notification.service';
 import { ApiResponse } from '../utils/response';
 import { AuthRequest } from '../middleware/auth';
 
@@ -161,6 +163,190 @@ export class AuthController {
       } else {
         next(error);
       }
+    }
+  }
+
+  static async getNotificationPreferences(
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.userId) {
+        res.status(401).json(ApiResponse.error('Unauthorized', 401));
+        return;
+      }
+
+      const preferences = await userPreferencesService.getNotificationPreferences(req.userId);
+
+      res.status(200).json(
+        ApiResponse.success(preferences, 'Notification preferences fetched successfully', 200)
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async updateNotificationPreferences(
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.userId) {
+        res.status(401).json(ApiResponse.error('Unauthorized', 401));
+        return;
+      }
+
+      const preferences = await userPreferencesService.updateNotificationPreferences(req.userId, req.body);
+
+      res.status(200).json(
+        ApiResponse.success(preferences, 'Notification preferences updated successfully', 200)
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getNotifications(
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.userId) {
+        res.status(401).json(ApiResponse.error('Unauthorized', 401));
+        return;
+      }
+
+      const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 50;
+      const notifications = await notificationService.getNotificationsForUser(req.userId, limit);
+
+      res.status(200).json(
+        ApiResponse.success(notifications, 'Notifications fetched successfully', 200)
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getUnreadNotifications(
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.userId) {
+        res.status(401).json(ApiResponse.error('Unauthorized', 401));
+        return;
+      }
+
+      const notifications = await notificationService.getUnreadNotificationsForUser(req.userId);
+      const unreadCount = await notificationService.getUnreadCount(req.userId);
+
+      res.status(200).json(
+        ApiResponse.success(
+          { notifications, unreadCount },
+          'Unread notifications fetched successfully',
+          200
+        )
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async markNotificationAsRead(
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.userId) {
+        res.status(401).json(ApiResponse.error('Unauthorized', 401));
+        return;
+      }
+
+      const { notificationId } = req.params;
+      const notification = await notificationService.markAsRead(notificationId);
+
+      res.status(200).json(
+        ApiResponse.success(notification, 'Notification marked as read', 200)
+      );
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('not found')) {
+        res.status(404).json(ApiResponse.error('Notification not found', 404));
+      } else {
+        next(error);
+      }
+    }
+  }
+
+  static async markAllNotificationsAsRead(
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.userId) {
+        res.status(401).json(ApiResponse.error('Unauthorized', 401));
+        return;
+      }
+
+      const result = await notificationService.markAllAsRead(req.userId);
+
+      res.status(200).json(
+        ApiResponse.success(result, 'All notifications marked as read', 200)
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async deleteNotification(
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.userId) {
+        res.status(401).json(ApiResponse.error('Unauthorized', 401));
+        return;
+      }
+
+      const { notificationId } = req.params;
+      await notificationService.deleteNotification(notificationId);
+
+      res.status(200).json(
+        ApiResponse.success({ success: true }, 'Notification deleted', 200)
+      );
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('not found')) {
+        res.status(404).json(ApiResponse.error('Notification not found', 404));
+      } else {
+        next(error);
+      }
+    }
+  }
+
+  static async getUnreadCount(
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.userId) {
+        res.status(401).json(ApiResponse.error('Unauthorized', 401));
+        return;
+      }
+
+      const count = await notificationService.getUnreadCount(req.userId);
+
+      res.status(200).json(
+        ApiResponse.success({ count }, 'Unread count fetched successfully', 200)
+      );
+    } catch (error) {
+      next(error);
     }
   }
 }

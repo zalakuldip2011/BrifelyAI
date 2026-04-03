@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import { Inter } from 'next/font/google'
+import { ChunkErrorHandler } from '@/components/providers/ChunkErrorHandler'
 import { ThemeProvider } from '@/components/providers/ThemeProvider'
 import './globals.css'
 
@@ -24,6 +25,7 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning className={inter.variable}>
       <body className={inter.className}>
+        <ChunkErrorHandler />
         {/* Skip Link for Keyboard Navigation */}
         <a
           href="#main-content"

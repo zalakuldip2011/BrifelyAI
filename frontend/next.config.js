@@ -4,6 +4,13 @@ const nextConfig = {
   swcMinify: true,
   compress: true,
   poweredByHeader: false,
+  webpack: (config, { dev }) => {
+    if (dev) {
+      // Avoid intermittent vendor chunk resolution issues from stale FS cache on Windows.
+      config.cache = false
+    }
+    return config
+  },
   images: {
     domains: [],
     formats: ['image/avif', 'image/webp'],

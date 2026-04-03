@@ -53,6 +53,8 @@ export default function SettingsPage() {
   const [meetingReminders, setMeetingReminders] = useState(true)
   const [weeklyDigest, setWeeklyDigest] = useState(false)
   const [actionItemAlerts, setActionItemAlerts] = useState(true)
+  const [notificationSaving, setNotificationSaving] = useState(false)
+  const [notificationMessage, setNotificationMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
   
   // Delete account state
   const [deleteConfirm, setDeleteConfirm] = useState('')
@@ -64,6 +66,19 @@ export default function SettingsPage() {
       setEmail(user.email)
     }
   }, [user])
+
+  useEffect(() => {
+    const loadPreferences = async () => {
+      try {
+        const response = await authApi.getPreferences()
+        setEmailNotifications(response.data.emailSummaryEnabled)
+      } catch (error) {
+        console.error('Failed to fetch notification preferences:', error)
+      }
+    }
+
+    loadPreferences()
+  }, [])
 
   const handleSaveProfile = async () => {
     setProfileSaving(true)
@@ -120,6 +135,29 @@ export default function SettingsPage() {
     } catch (error) {
       setDeleting(false)
       alert('Failed to delete account. Please try again.')
+    }
+  }
+
+  const handleEmailSummaryToggle = async (checked: boolean) => {
+    const previous = emailNotifications
+    setEmailNotifications(checked)
+    setNotificationSaving(true)
+    setNotificationMessage(null)
+
+    try {
+      await authApi.updatePreferences({ emailSummaryEnabled: checked })
+      setNotificationMessage({
+        type: 'success',
+        text: checked
+          ? 'Email summaries are enabled.'
+          : 'Email summaries are disabled.',
+      })
+    } catch (error) {
+      setEmailNotifications(previous)
+      setNotificationMessage({ type: 'error', text: 'Failed to update email summary preference.' })
+    } finally {
+      setNotificationSaving(false)
+      setTimeout(() => setNotificationMessage(null), 4000)
     }
   }
 
@@ -336,14 +374,34 @@ export default function SettingsPage() {
                     <div>
                       <p className="font-medium">Email Notifications</p>
                       <p className="text-sm text-muted-foreground">
-                        Receive email updates about your meetings
+                        Receive meeting summary emails after processing
                       </p>
                     </div>
                     <Switch
                       checked={emailNotifications}
-                      onCheckedChange={setEmailNotifications}
+                      onCheckedChange={handleEmailSummaryToggle}
+                      disabled={notificationSaving}
                     />
                   </div>
+
+                  {notificationMessage && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      className={`p-3 rounded-lg flex items-center gap-2 ${
+                        notificationMessage.type === 'success'
+                          ? 'bg-green-500/10 text-green-500 border border-green-500/20'
+                          : 'bg-red-500/10 text-red-500 border border-red-500/20'
+                      }`}
+                    >
+                      {notificationMessage.type === 'success' ? (
+                        <Check className="w-4 h-4" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4" />
+                      )}
+                      {notificationMessage.text}
+                    </motion.div>
+                  )}
 
                   <div className="flex items-center justify-between p-4 rounded-lg bg-background/50 border border-border/50">
                     <div>
@@ -385,7 +443,7 @@ export default function SettingsPage() {
                   </div>
 
                   <p className="text-xs text-muted-foreground pt-4">
-                    Note: Notification preferences are stored locally. Email notifications require backend configuration.
+                    Email summary preference is saved to your account and applied to future meeting notifications.
                   </p>
                 </CardContent>
               </Card>

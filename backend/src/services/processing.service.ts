@@ -247,6 +247,13 @@ class ProcessingService {
         where: { id: meetingId },
         include: {
           project: true,
+          user: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+            },
+          },
         },
       });
 
@@ -352,6 +359,7 @@ class ProcessingService {
     const actionItemsForStorage = analysis.action_items.map(item => ({
       task: item.task,
       owner: item.owner,
+      deadline: (item as any).deadline ?? null,
       priority: item.priority,
       context: '',
     }));
@@ -420,6 +428,33 @@ class ProcessingService {
       detectedType: typeDetection.meetingType,
       risksCount: detailedRisks.length,
       openQuestionsCount: openQuestions.length,
+    });
+
+    // Step C: Send summary email to the owner for individual meetings (non-blocking)
+    logger.info('[AI-INDIVIDUAL] Step C: Sending meeting summary email notification');
+    void emailService.sendMeetingSummaryEmail({
+      meetingType: 'INDIVIDUAL',
+      userId: meeting.userId,
+      recipientName: (meeting.user as any)?.name,
+      data: {
+        meetingId,
+        meetingTitle: meeting.title,
+        meetingDateTime: (meeting.scheduledAt || meeting.createdAt)?.toISOString?.(),
+        participants: cleanedTranscript.speakers || [],
+        executiveSummary: analysis.summary,
+        keyPoints: analysis.key_points || [],
+        actionItems: actionItemsForStorage.map((a: any) => ({
+          task: a.task,
+          owner: a.owner ?? null,
+          deadline: a.deadline ?? null,
+          priority: a.priority,
+        })),
+        decisions: (analysis.decisions || []).map((d: any) => ({
+          decision: typeof d === 'string' ? d : d.decision,
+          context: typeof d === 'string' ? undefined : (d.context ?? undefined),
+          participants: typeof d === 'string' ? undefined : (d.participants ?? undefined),
+        })),
+      },
     });
 
     return {
@@ -599,23 +634,29 @@ class ProcessingService {
       if (meeting.projectId) {
         logger.info('[AI-PROJECT] Step 11: Sending meeting summary email notification');
         // emailService.sendMeetingSummaryEmail never throws – errors are logged internally
-        emailService.sendMeetingSummaryEmail(meeting.projectId, {
-          meetingId,
-          meetingTitle: meeting.title,
-          projectName: (meeting.project as any)?.name ?? 'Your Project',
-          executiveSummary: summary.executiveSummary,
-          keyPoints: summary.keyPoints || [],
-          actionItems: actionItems.map((a: any) => ({
-            task: a.task,
-            owner: a.owner ?? null,
-            deadline: a.deadline ?? null,
-            priority: a.priority,
-          })),
-          decisions: decisions.map((d: any) => ({
-            decision: typeof d === 'string' ? d : d.decision,
-            context: typeof d === 'string' ? undefined : (d.context ?? undefined),
-            participants: typeof d === 'string' ? undefined : (d.participants ?? undefined),
-          })),
+        void emailService.sendMeetingSummaryEmail({
+          meetingType: 'PROJECT',
+          projectId: meeting.projectId,
+          data: {
+            meetingId,
+            meetingTitle: meeting.title,
+            projectName: (meeting.project as any)?.name ?? 'Your Project',
+            meetingDateTime: (meeting.scheduledAt || meeting.createdAt)?.toISOString?.(),
+            participants: cleanedTranscript.speakers || [],
+            executiveSummary: summary.executiveSummary,
+            keyPoints: summary.keyPoints || [],
+            actionItems: actionItems.map((a: any) => ({
+              task: a.task,
+              owner: a.owner ?? null,
+              deadline: a.deadline ?? null,
+              priority: a.priority,
+            })),
+            decisions: decisions.map((d: any) => ({
+              decision: typeof d === 'string' ? d : d.decision,
+              context: typeof d === 'string' ? undefined : (d.context ?? undefined),
+              participants: typeof d === 'string' ? undefined : (d.participants ?? undefined),
+            })),
+          },
         });
       }
 

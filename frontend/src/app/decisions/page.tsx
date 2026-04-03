@@ -4,9 +4,9 @@ import { DashboardLayout } from '@/components/layout/DashboardLayout'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { api } from '@/lib/api'
-import { FileText, Search, Download, Calendar } from 'lucide-react'
+import { Download, Calendar, FileText, Search, Users } from 'lucide-react'
 import { motion } from 'framer-motion'
 import Link from 'next/link'
 
@@ -14,7 +14,7 @@ interface Decision {
   id: string
   title: string
   description: string | null
-  participants: string[]
+  participants: string[] | string | null
   createdAt: string
   meeting: { id: string; title: string } | null
   project: { id: string; name: string } | null
@@ -24,6 +24,8 @@ export default function DecisionsPage() {
   const [decisions, setDecisions] = useState<Decision[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
+  const [projectFilter, setProjectFilter] = useState<string>('all')
+  const [timeFilter, setTimeFilter] = useState<'all' | '7d' | '30d' | '90d'>('all')
 
   useEffect(() => {
     fetchDecisions()
@@ -40,27 +42,100 @@ export default function DecisionsPage() {
     }
   }
 
-  const exportDecisions = async () => {
-    try {
-      const res = await api.get<Decision[]>('/decisions/export')
-      const data = res.data
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `decisions-${new Date().toISOString().split('T')[0]}.json`
-      a.click()
-      URL.revokeObjectURL(url)
-    } catch (error) {
-      console.error('Failed to export:', error)
-    }
+  const normalizeParticipants = (participants: Decision['participants']): string[] => {
+    if (!participants) return []
+    if (Array.isArray(participants)) return participants.filter(Boolean)
+    return participants
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean)
   }
 
-  const filteredDecisions = decisions.filter(d =>
-    !search ||
-    d.title.toLowerCase().includes(search.toLowerCase()) ||
-    d.description?.toLowerCase().includes(search.toLowerCase())
-  )
+  const filteredDecisions = useMemo(() => {
+    const lowered = search.trim().toLowerCase()
+    const now = Date.now()
+    const thresholds: Record<'7d' | '30d' | '90d', number> = {
+      '7d': 7,
+      '30d': 30,
+      '90d': 90,
+    }
+
+    return decisions
+      .filter((d) => {
+        const participants = normalizeParticipants(d.participants)
+        const matchesSearch = !lowered ||
+          d.title.toLowerCase().includes(lowered) ||
+          d.description?.toLowerCase().includes(lowered) ||
+          d.meeting?.title.toLowerCase().includes(lowered) ||
+          d.project?.name.toLowerCase().includes(lowered) ||
+          participants.some((p) => p.toLowerCase().includes(lowered))
+
+        const matchesProject = projectFilter === 'all' || d.project?.name === projectFilter
+
+        let matchesTime = true
+        if (timeFilter !== 'all') {
+          const ageMs = now - new Date(d.createdAt).getTime()
+          matchesTime = ageMs <= thresholds[timeFilter] * 24 * 60 * 60 * 1000
+        }
+
+        return matchesSearch && matchesProject && matchesTime
+      })
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+  }, [decisions, projectFilter, search, timeFilter])
+
+  const projects = useMemo(() => {
+    return Array.from(new Set(decisions.map(d => d.project?.name).filter((v): v is string => Boolean(v)))).sort((a, b) => a.localeCompare(b))
+  }, [decisions])
+
+  const stats = useMemo(() => {
+    const withParticipants = decisions.filter(d => normalizeParticipants(d.participants).length > 0).length
+    const thisMonth = decisions.filter(d => {
+      const date = new Date(d.createdAt)
+      const now = new Date()
+      return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth()
+    }).length
+
+    return {
+      total: decisions.length,
+      withParticipants,
+      thisMonth,
+      visible: filteredDecisions.length,
+    }
+  }, [decisions, filteredDecisions])
+
+  const exportFilteredJson = () => {
+    const blob = new Blob([JSON.stringify(filteredDecisions, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `decisions-${new Date().toISOString().split('T')[0]}.json`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const exportFilteredCsv = () => {
+    const header = ['Title', 'Description', 'Project', 'Meeting', 'Participants', 'Date']
+    const rows = filteredDecisions.map((d) => [
+      d.title,
+      d.description || '',
+      d.project?.name || '',
+      d.meeting?.title || '',
+      normalizeParticipants(d.participants).join('; '),
+      new Date(d.createdAt).toISOString(),
+    ])
+
+    const csv = [header, ...rows]
+      .map((row) => row.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
+      .join('\n')
+
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `decisions-${new Date().toISOString().split('T')[0]}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
 
   return (
     <DashboardLayout>
@@ -72,21 +147,56 @@ export default function DecisionsPage() {
               Important decisions made across all meetings
             </p>
           </div>
-          <Button onClick={exportDecisions} variant="outline">
-            <Download className="w-4 h-4 mr-2" />
-            Export
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button onClick={exportFilteredJson} variant="outline">
+              <Download className="w-4 h-4 mr-2" />
+              Export JSON
+            </Button>
+            <Button onClick={exportFilteredCsv} variant="outline">
+              <Download className="w-4 h-4 mr-2" />
+              Export CSV
+            </Button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <Card className="glass-panel"><CardContent className="pt-6"><div className="text-2xl font-bold">{stats.total}</div><p className="text-sm text-muted-foreground">Total Decisions</p></CardContent></Card>
+          <Card className="glass-panel"><CardContent className="pt-6"><div className="text-2xl font-bold text-primary">{stats.visible}</div><p className="text-sm text-muted-foreground">Visible</p></CardContent></Card>
+          <Card className="glass-panel"><CardContent className="pt-6"><div className="text-2xl font-bold text-emerald-500">{stats.withParticipants}</div><p className="text-sm text-muted-foreground">With Participants</p></CardContent></Card>
+          <Card className="glass-panel"><CardContent className="pt-6"><div className="text-2xl font-bold text-blue-500">{stats.thisMonth}</div><p className="text-sm text-muted-foreground">This Month</p></CardContent></Card>
         </div>
 
         {/* Search */}
-        <div className="relative max-w-md">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-          <Input
-            placeholder="Search decisions..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="pl-10"
-          />
+        <div className="grid gap-3 lg:grid-cols-[1fr_auto_auto]">
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+            <Input
+              placeholder="Search decisions, participants, projects, meetings..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="pl-10"
+            />
+          </div>
+          <select
+            value={projectFilter}
+            onChange={(e) => setProjectFilter(e.target.value)}
+            className="h-10 rounded-md border border-border bg-background px-3 text-sm"
+          >
+            <option value="all">All Projects</option>
+            {projects.map((project) => (
+              <option key={project} value={project}>{project}</option>
+            ))}
+          </select>
+          <select
+            value={timeFilter}
+            onChange={(e) => setTimeFilter(e.target.value as typeof timeFilter)}
+            className="h-10 rounded-md border border-border bg-background px-3 text-sm"
+          >
+            <option value="all">All Time</option>
+            <option value="7d">Last 7 Days</option>
+            <option value="30d">Last 30 Days</option>
+            <option value="90d">Last 90 Days</option>
+          </select>
         </div>
 
         {/* Decisions List */}
@@ -138,10 +248,11 @@ export default function DecisionsPage() {
                             <span>{new Date(decision.createdAt).toLocaleDateString()}</span>
                           </div>
                         </div>
-                        {decision.participants && decision.participants.length > 0 && (
+                        {normalizeParticipants(decision.participants).length > 0 && (
                           <div className="mt-3 flex flex-wrap gap-2">
-                            {decision.participants.map((p, idx) => (
+                            {normalizeParticipants(decision.participants).map((p, idx) => (
                               <span key={idx} className="px-2 py-1 text-xs bg-primary/10 rounded-full">
+                                <Users className="inline w-3 h-3 mr-1" />
                                 {p}
                               </span>
                             ))}

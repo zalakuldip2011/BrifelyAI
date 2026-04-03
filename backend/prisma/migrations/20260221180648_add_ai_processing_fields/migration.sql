@@ -1,23 +1,3 @@
-emon] 3.1.11
-[nodemon] to restart at any time, enter `rs`       
-[nodemon] watching path(s): src\**\*
-[nodemon] watching extensions: ts
-[nodemon] starting `ts-node src/server.ts src/server.ts`
-info: Recall API configured for region: ap-northeast-1 {"service":"brieflyai-backend","timestamp":"2026-02-22 00:42:05"}
-info: ✓ Database connected successfully {"service":"brieflyai-backend","timestamp":"2026-02-22 00:42:06"}
-Error: listen EADDRINUSE: address already in use :::5000
-    at Server.setupListenHandle [as _listen2] (node:net:1940:16)
-    at listenInCluster (node:net:1997:12)
-    at Server.listen (node:net:2102:7)
-    at Function.listen (K:\SEM-6\SGP\BrifelyAI\backend\node_modules\express\lib\application.js:635:24)
-    at startServer (K:\SEM-6\SGP\BrifelyAI\backend\src\server.ts:13:9) {
-  code: 'EADDRINUSE',
-  errno: -4091,
-  syscall: 'listen',
-  address: '::',
-  port: 5000
-}
-[nodemon] app crashed - waiting for file changes before starting...
 /*
   Warnings:
 

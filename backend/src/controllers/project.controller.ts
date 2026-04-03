@@ -1,5 +1,6 @@
 import { Response, NextFunction } from 'express';
 import { ProjectService } from '../services/project.service';
+import { notificationService } from '../services/notification.service';
 import { ApiResponse } from '../utils/response';
 import { AuthRequest } from '../middleware/auth';
 import { AddProjectMemberInput } from '../validators/project.validator';
@@ -168,10 +169,18 @@ export class ProjectController {
 
       const { projectId } = req.params;
       const { email } = req.body as AddProjectMemberInput;
-      const member = await ProjectService.addMember(req.userId, projectId, email);
+      const invitation = await ProjectService.addMember(req.userId, projectId, email);
+
+      await notificationService.createInvitationNotification(
+        invitation.receiverId,
+        invitation.projectName,
+        invitation.senderName,
+        invitation.id,
+        projectId
+      );
 
       res.status(201).json(
-        ApiResponse.success(member, 'Project member added successfully', 201)
+        ApiResponse.success(invitation, 'Join request sent successfully', 201)
       );
     } catch (error) {
       if (error instanceof Error) {
@@ -180,7 +189,11 @@ export class ProjectController {
           return;
         }
         if (error.message === 'MEMBER_EXISTS') {
-          res.status(409).json(ApiResponse.error('Member already exists for this project', 409));
+          res.status(409).json(ApiResponse.error('User is already a member of this project', 409));
+          return;
+        }
+        if (error.message === 'INVITATION_PENDING') {
+          res.status(409).json(ApiResponse.error('A pending join request already exists for this user', 409));
           return;
         }
         if (error.message === 'Project not found') {
@@ -207,10 +220,18 @@ export class ProjectController {
 
       const { projectId } = req.params;
       const { email } = req.body as AddProjectMemberInput;
-      const member = await ProjectService.addMemberByEmail(req.userId, projectId, email);
+      const invitation = await ProjectService.addMemberByEmail(req.userId, projectId, email);
+
+      await notificationService.createInvitationNotification(
+        invitation.receiverId,
+        invitation.projectName,
+        invitation.senderName,
+        invitation.id,
+        projectId
+      );
 
       res.status(201).json(
-        ApiResponse.success(member, 'Project member added successfully', 201)
+        ApiResponse.success(invitation, 'Join request sent successfully', 201)
       );
     } catch (error) {
       if (error instanceof Error) {
@@ -224,6 +245,10 @@ export class ProjectController {
         }
         if (error.message === 'MEMBER_EXISTS') {
           res.status(409).json(ApiResponse.error('Already a member', 409));
+          return;
+        }
+        if (error.message === 'INVITATION_PENDING') {
+          res.status(409).json(ApiResponse.error('A pending join request already exists', 409));
           return;
         }
         if (error.message === 'Project not found') {

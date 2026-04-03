@@ -6,14 +6,23 @@ import { AuthRequest } from '../middleware/auth';
 export const getActions = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const { projectId, status, assignedTo } = req.query;
-    
-    const where: any = { userId: req.user!.id };
-    if (projectId) where.projectId = projectId;
-    if (status) where.status = status;
-    if (assignedTo) where.assignedTo = { contains: assignedTo as string, mode: 'insensitive' };
+    const userEmail = req.user!.email.toLowerCase();
+
+    const filters: any[] = [
+      {
+        OR: [
+          { meeting: { userId: req.user!.id } },
+          { meeting: { project: { members: { some: { email: userEmail } } } } },
+        ],
+      },
+    ];
+
+    if (projectId) filters.push({ projectId });
+    if (status) filters.push({ status });
+    if (assignedTo) filters.push({ assignedTo: { contains: assignedTo as string, mode: 'insensitive' } });
 
     const actions = await prisma.action.findMany({
-      where,
+      where: { AND: filters },
       orderBy: [{ status: 'asc' }, { dueDate: 'asc' }],
       include: {
         meeting: { select: { id: true, title: true } },
@@ -29,8 +38,20 @@ export const getActions = async (req: AuthRequest, res: Response): Promise<void>
 
 export const getAction = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
+    const userEmail = req.user!.email.toLowerCase();
+
     const action = await prisma.action.findFirst({
-      where: { id: req.params.id, userId: req.user!.id },
+      where: {
+        id: req.params.id,
+        AND: [
+          {
+            OR: [
+              { meeting: { userId: req.user!.id } },
+              { meeting: { project: { members: { some: { email: userEmail } } } } },
+            ],
+          },
+        ],
+      },
       include: {
         meeting: { select: { id: true, title: true } },
         project: { select: { id: true, name: true } },

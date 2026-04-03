@@ -15,5 +15,11 @@ export const loginSchema = z.object({
   }),
 });
 
+export const updateNotificationPreferencesSchema = z.object({
+  body: z.object({
+    emailSummaryEnabled: z.boolean(),
+  }),
+});
+
 export type RegisterInput = z.infer<typeof registerSchema>['body'];
 export type LoginInput = z.infer<typeof loginSchema>['body'];

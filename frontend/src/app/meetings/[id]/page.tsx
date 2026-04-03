@@ -686,27 +686,36 @@ ${currentMeeting.transcript}
                 {currentMeeting.actions && currentMeeting.actions.length > 0 ? (
                   <div className="space-y-3">
                     {currentMeeting.actions.map((action) => (
+                      (() => {
+                        const actionTitle = action.title || action.task || 'Untitled action'
+                        const actionOwner = action.assignedTo ?? action.owner
+                        const actionDueDate = action.dueDate ?? action.deadline
+                        const isCompleted = String(action.status).toUpperCase() === 'COMPLETED'
+
+                        return (
                       <div 
                         key={action.id} 
                         className="flex items-start gap-3 p-3 rounded-lg bg-muted/30"
                       >
                         <CheckSquare className={`w-5 h-5 mt-0.5 ${
-                          action.status === 'completed' ? 'text-[#6a9e8a]' : 'text-muted-foreground'
+                          isCompleted ? 'text-[#6a9e8a]' : 'text-muted-foreground'
                         }`} />
                         <div className="flex-1">
-                          <p className="font-medium">{action.task}</p>
-                          {action.owner && (
+                          <p className="font-medium">{actionTitle}</p>
+                          {actionOwner && (
                             <p className="text-sm text-muted-foreground">
-                              Assigned to: {action.owner}
+                              Assigned to: {actionOwner}
                             </p>
                           )}
                         </div>
-                        {action.deadline && (
+                        {actionDueDate && (
                           <span className="text-sm text-muted-foreground">
-                            Due: {new Date(action.deadline).toLocaleDateString()}
+                            Due: {new Date(actionDueDate).toLocaleDateString()}
                           </span>
                         )}
                       </div>
+                        )
+                      })()
                     ))}
                   </div>
                 ) : (
@@ -729,14 +738,21 @@ ${currentMeeting.transcript}
                 {currentMeeting.decisions && currentMeeting.decisions.length > 0 ? (
                   <div className="space-y-3">
                     {currentMeeting.decisions.map((decision) => (
+                      (() => {
+                        const decisionTitle = decision.title || decision.decisionText || 'Untitled decision'
+                        const decisionDescription = decision.description ?? decision.context
+
+                        return (
                       <div key={decision.id} className="p-3 rounded-lg bg-muted/30">
-                        <p className="font-medium">{decision.decisionText}</p>
-                        {decision.context && (
+                        <p className="font-medium">{decisionTitle}</p>
+                        {decisionDescription && (
                           <p className="text-sm text-muted-foreground mt-1">
-                            {decision.context}
+                            {decisionDescription}
                           </p>
                         )}
                       </div>
+                        )
+                      })()
                     ))}
                   </div>
                 ) : (

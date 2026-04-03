@@ -309,11 +309,11 @@ class EmbeddingService {
     await this.storeEmbedding(projectId, content, referenceType, referenceId);
   }
 
-  // ── MeetingChunk-based RAG (pgvector) ──────────────────────────────────
+  // ── MeetingChunk-based RAG (JSON embedding fallback) ───────────────────
 
   /**
    * Chunk a transcript, embed each chunk, and store in MeetingChunk table.
-   * Uses pgvector Unsupported("vector(1536)") column for native similarity search.
+    * Stores embedding as JSON for broad PostgreSQL compatibility.
    */
   async embedTranscriptChunks(
     meetingId: string,
@@ -336,10 +336,7 @@ class EmbeddingService {
       for (const chunk of chunks) {
         try {
           const vector = await this.generateEmbedding(chunk.content);
-          const vectorLiteral = `[${vector.join(',')}]`;
 
-          // Use Prisma.raw for the vector literal — pgvector needs a raw SQL
-          // literal for ::vector cast, not a parameterised string.
           await prisma.$executeRaw(
             Prisma.sql`
               INSERT INTO "meeting_chunks" ("id", "meetingId", "projectId", "chunkIndex", "content", "embedding", "createdAt")
@@ -349,7 +346,7 @@ class EmbeddingService {
                 ${chunk.projectId},
                 ${chunk.chunkIndex},
                 ${chunk.content},
-                ${Prisma.raw(`'${vectorLiteral}'::vector`)},
+                ${JSON.stringify(vector)}::jsonb,
                 NOW()
               )
             `
@@ -369,8 +366,7 @@ class EmbeddingService {
   }
 
   /**
-   * pgvector similarity search over MeetingChunk table.
-   * Uses the <-> (L2 distance) operator — lower is better.
+   * Similarity search over MeetingChunk table using cosine similarity in app.
    */
   async searchChunks(
     projectId: string,
@@ -379,27 +375,40 @@ class EmbeddingService {
   ): Promise<{ content: string; meetingId: string; chunkIndex: number; distance: number }[]> {
     try {
       const queryVector = await this.generateEmbedding(query);
-      const vectorLiteral = `[${queryVector.join(',')}]`;
 
-      // Prisma.raw() is required for the vector literal and LIMIT
-      // because pgvector ::vector cast cannot work on parameterised values.
       const rows: any[] = await prisma.$queryRaw(
         Prisma.sql`
-          SELECT "content", "meetingId", "chunkIndex",
-                 (embedding <-> ${Prisma.raw(`'${vectorLiteral}'::vector`)}) AS distance
+          SELECT "content", "meetingId", "chunkIndex", "embedding"
           FROM "meeting_chunks"
           WHERE "projectId" = ${projectId}
-          ORDER BY embedding <-> ${Prisma.raw(`'${vectorLiteral}'::vector`)}
-          LIMIT ${limit}
         `
       );
 
-      return rows.map(r => ({
-        content: r.content,
-        meetingId: r.meetingId,
-        chunkIndex: r.chunkIndex,
-        distance: Number(r.distance),
-      }));
+      const scored = rows
+        .map((r) => {
+          const embedding = Array.isArray(r.embedding)
+            ? r.embedding
+            : typeof r.embedding === 'string'
+              ? JSON.parse(r.embedding)
+              : [];
+
+          if (!Array.isArray(embedding) || embedding.length !== queryVector.length) {
+            return null;
+          }
+
+          const similarity = this.cosineSimilarity(queryVector, embedding as number[]);
+          return {
+            content: r.content,
+            meetingId: r.meetingId,
+            chunkIndex: r.chunkIndex,
+            distance: 1 - similarity,
+          };
+        })
+        .filter((row): row is { content: string; meetingId: string; chunkIndex: number; distance: number } => row !== null)
+        .sort((a, b) => a.distance - b.distance)
+        .slice(0, limit);
+
+      return scored;
     } catch (error) {
       logger.error('[RAG-CHUNKS] searchChunks failed:', error);
       return [];

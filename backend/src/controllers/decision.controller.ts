@@ -6,18 +6,29 @@ import { AuthRequest } from '../middleware/auth';
 export const getDecisions = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const { projectId, search } = req.query;
+    const userEmail = req.user!.email.toLowerCase();
 
-    const where: any = { meeting: { userId: req.user!.id } };
-    if (projectId) where.projectId = projectId;
+    const filters: any[] = [
+      {
+        OR: [
+          { meeting: { userId: req.user!.id } },
+          { meeting: { project: { members: { some: { email: userEmail } } } } },
+        ],
+      },
+    ];
+
+    if (projectId) filters.push({ projectId });
     if (search) {
-      where.OR = [
-        { title: { contains: search as string, mode: 'insensitive' } },
-        { description: { contains: search as string, mode: 'insensitive' } },
-      ];
+      filters.push({
+        OR: [
+          { title: { contains: search as string, mode: 'insensitive' } },
+          { description: { contains: search as string, mode: 'insensitive' } },
+        ],
+      });
     }
 
     const decisions = await prisma.decision.findMany({
-      where,
+      where: { AND: filters },
       orderBy: { createdAt: 'desc' },
       include: {
         meeting: { select: { id: true, title: true } },
@@ -33,10 +44,19 @@ export const getDecisions = async (req: AuthRequest, res: Response): Promise<voi
 
 export const getDecision = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
+    const userEmail = req.user!.email.toLowerCase();
+
     const decision = await prisma.decision.findFirst({
       where: { 
         id: req.params.id,
-        meeting: { userId: req.user!.id },
+        AND: [
+          {
+            OR: [
+              { meeting: { userId: req.user!.id } },
+              { meeting: { project: { members: { some: { email: userEmail } } } } },
+            ],
+          },
+        ],
       },
       include: {
         meeting: { select: { id: true, title: true } },
@@ -113,12 +133,20 @@ export const deleteDecision = async (req: AuthRequest, res: Response): Promise<v
 export const exportDecisions = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const { projectId } = req.query;
+    const userEmail = req.user!.email.toLowerCase();
 
-    const where: any = { meeting: { userId: req.user!.id } };
-    if (projectId) where.projectId = projectId;
+    const filters: any[] = [
+      {
+        OR: [
+          { meeting: { userId: req.user!.id } },
+          { meeting: { project: { members: { some: { email: userEmail } } } } },
+        ],
+      },
+    ];
+    if (projectId) filters.push({ projectId });
 
     const decisions = await prisma.decision.findMany({
-      where,
+      where: { AND: filters },
       orderBy: { createdAt: 'desc' },
       include: {
         meeting: { select: { title: true, createdAt: true } },

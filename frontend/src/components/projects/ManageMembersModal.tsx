@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useProjects } from '@/hooks/useProjects'
-import { Loader2, Mail, UserPlus, Users } from 'lucide-react'
+import { Loader2, Mail, UserPlus, Users, UserMinus } from 'lucide-react'
 
 interface ManageMembersModalProps {
   open: boolean
@@ -17,10 +17,11 @@ interface ManageMembersModalProps {
 const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export function ManageMembersModal({ open, onClose, projectId, projectName }: ManageMembersModalProps) {
-  const { members, isMembersLoading, fetchProjectMembers, addProjectMember } = useProjects()
+  const { members, isMembersLoading, fetchProjectMembers, addProjectMember, removeProjectMember } = useProjects()
   const [email, setEmail] = useState('')
   const [localError, setLocalError] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
+  const [removingMemberId, setRemovingMemberId] = useState<string | null>(null)
 
   useEffect(() => {
     if (open && projectId) {
@@ -54,10 +55,26 @@ export function ManageMembersModal({ open, onClose, projectId, projectName }: Ma
 
     try {
       await addProjectMember(projectId, normalized)
-      setSuccessMessage('Member added successfully')
+      setSuccessMessage('Join request sent. Member will be added after they accept.')
       setEmail('')
     } catch (error) {
       setLocalError(error instanceof Error ? error.message : 'Failed to add member')
+    }
+  }
+
+  const handleRemove = async (memberUserId?: string) => {
+    if (!memberUserId) return
+
+    try {
+      setLocalError('')
+      setSuccessMessage('')
+      setRemovingMemberId(memberUserId)
+      await removeProjectMember(projectId, memberUserId)
+      setSuccessMessage('Member removed successfully')
+    } catch (error) {
+      setLocalError(error instanceof Error ? error.message : 'Failed to remove member')
+    } finally {
+      setRemovingMemberId(null)
     }
   }
 
@@ -105,10 +122,11 @@ export function ManageMembersModal({ open, onClose, projectId, projectName }: Ma
         </form>
 
         <div className="mt-2 border border-border/60 rounded-lg overflow-hidden">
-          <div className="grid grid-cols-[1fr_auto_auto] gap-2 px-4 py-2 text-xs font-medium text-muted-foreground bg-muted/30">
+          <div className="grid grid-cols-[1fr_auto_auto_auto] gap-2 px-4 py-2 text-xs font-medium text-muted-foreground bg-muted/30">
             <span>Email</span>
             <span>Role</span>
             <span>Added</span>
+            <span className="text-right">Action</span>
           </div>
 
           <div className="max-h-64 overflow-y-auto divide-y divide-border/50">
@@ -123,7 +141,7 @@ export function ManageMembersModal({ open, onClose, projectId, projectName }: Ma
               </div>
             ) : (
               sortedMembers.map((member) => (
-                <div key={member.id} className="grid grid-cols-[1fr_auto_auto] gap-2 px-4 py-3 items-center text-sm">
+                <div key={member.id} className="grid grid-cols-[1fr_auto_auto_auto] gap-2 px-4 py-3 items-center text-sm">
                   <div className="flex items-center gap-2 min-w-0">
                     <Mail className="w-4 h-4 text-muted-foreground shrink-0" />
                     <span className="truncate">{member.email}</span>
@@ -134,6 +152,28 @@ export function ManageMembersModal({ open, onClose, projectId, projectName }: Ma
                   <span className="text-xs text-muted-foreground whitespace-nowrap">
                     {new Date(member.addedAt).toLocaleDateString()}
                   </span>
+                  <div className="flex justify-end">
+                    {member.role === 'OWNER' ? (
+                      <span className="text-xs text-muted-foreground">-</span>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="destructive"
+                        onClick={() => handleRemove(member.userId)}
+                        disabled={!member.userId || isMembersLoading || removingMemberId === member.userId}
+                      >
+                        {removingMemberId === member.userId ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <>
+                            <UserMinus className="w-4 h-4 mr-1" />
+                            Remove
+                          </>
+                        )}
+                      </Button>
+                    )}
+                  </div>
                 </div>
               ))
             )}

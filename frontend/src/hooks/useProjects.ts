@@ -16,7 +16,8 @@ interface ProjectsStore {
   fetchProject: (id: string) => Promise<void>
   fetchProjectStats: (id: string) => Promise<void>
   fetchProjectMembers: (projectId: string) => Promise<void>
-  addProjectMember: (projectId: string, email: string) => Promise<ProjectMember>
+  addProjectMember: (projectId: string, email: string) => Promise<void>
+  removeProjectMember: (projectId: string, userId: string) => Promise<void>
   createProject: (data: { name: string; description?: string }) => Promise<Project>
   updateProject: (id: string, data: { name?: string; description?: string }) => Promise<void>
   deleteProject: (id: string) => Promise<void>
@@ -83,13 +84,26 @@ export const useProjects = create<ProjectsStore>((set, get) => ({
   addProjectMember: async (projectId: string, email: string) => {
     set({ isMembersLoading: true, error: null })
     try {
-      const response = await projectsApi.addMember(projectId, email)
-      const members = get().members
-      set({ members: [...members, response.data], isMembersLoading: false })
-      return response.data
+      await projectsApi.addMember(projectId, email)
+      set({ isMembersLoading: false })
     } catch (error) {
       set({
         error: error instanceof Error ? error.message : 'Failed to add project member',
+        isMembersLoading: false,
+      })
+      throw error
+    }
+  },
+
+  removeProjectMember: async (projectId: string, userId: string) => {
+    set({ isMembersLoading: true, error: null })
+    try {
+      await projectsApi.removeMember(projectId, userId)
+      const members = get().members.filter((member) => member.userId !== userId)
+      set({ members, isMembersLoading: false })
+    } catch (error) {
+      set({
+        error: error instanceof Error ? error.message : 'Failed to remove project member',
         isMembersLoading: false,
       })
       throw error
