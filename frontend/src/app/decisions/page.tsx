@@ -4,9 +4,10 @@ import { DashboardLayout } from '@/components/layout/DashboardLayout'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { EmptyState } from '@/components/ui/empty-state'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '@/lib/api'
-import { Download, Calendar, FileText, Search, Users } from 'lucide-react'
+import { Download, Calendar, FileText, Search, Users, Loader2 } from 'lucide-react'
 import { motion } from 'framer-motion'
 import Link from 'next/link'
 
@@ -203,15 +204,15 @@ export default function DecisionsPage() {
         {loading ? (
           <Card className="glass-panel">
             <CardContent className="flex items-center justify-center h-64">
-              <p className="text-muted-foreground">Loading...</p>
+              <Loader2 className="w-7 h-7 animate-spin text-primary" />
             </CardContent>
           </Card>
         ) : filteredDecisions.length === 0 ? (
-          <Card className="glass-panel">
-            <CardContent className="flex items-center justify-center h-64">
-              <p className="text-muted-foreground">No decisions recorded yet</p>
-            </CardContent>
-          </Card>
+          <EmptyState
+            icon={FileText}
+            title="No decisions recorded yet"
+            description="Decisions extracted from processed meetings will appear here."
+          />
         ) : (
           <div className="grid gap-4">
             {filteredDecisions.map((decision, i) => (
@@ -219,9 +220,9 @@ export default function DecisionsPage() {
                 key={decision.id}
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: i * 0.05 }}
+                transition={{ delay: i * 0.04, duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
               >
-                <Card className="glass-panel hover:shadow-lg transition-all">
+                <Card className="glass-panel card-lift">
                   <CardContent className="p-6">
                     <div className="flex items-start gap-4">
                       <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0">

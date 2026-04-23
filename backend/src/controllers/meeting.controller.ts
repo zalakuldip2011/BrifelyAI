@@ -394,7 +394,7 @@ export const syncMeeting = async (
           setImmediate(async () => {
             try {
               logger.info('[SYNC] Auto-triggering transcript fetch for completed meeting', { meetingId: id });
-              const { transcriptPipeline } = await import('../services/transcript.pipeline');
+              const { transcriptPipeline } = await import('../services/transcript.pipeline.js');
               const result = await transcriptPipeline.pollAndFetchTranscript(id, meeting.recallBotId!);
               logger.info('[SYNC] Auto-fetch result', { meetingId: id, ...result });
             } catch (error) {
@@ -468,7 +468,7 @@ export const fetchTranscript = async (
     logger.info(`[MANUAL-FETCH] Transcript fetch requested for meeting ${id}, bot ${meeting.recallBotId}`);
 
     // Use the polling-based transcript fetcher (fallback for when webhooks don't work)
-    const { transcriptPipeline } = await import('../services/transcript.pipeline');
+    const { transcriptPipeline } = await import('../services/transcript.pipeline.js');
     const result = await transcriptPipeline.pollAndFetchTranscript(id, meeting.recallBotId);
 
     // Get updated meeting

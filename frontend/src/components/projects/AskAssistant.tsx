@@ -31,27 +31,30 @@ export function AskAssistant({ projectId }: AskAssistantProps) {
     setLoading(true)
 
     try {
-      const response = await api.get<{ 
-        query: string
-        results: { id: string; type: string; content: string; similarity: number }[]
-        count: number
-      }>(
-        `/knowledge/search?projectId=${projectId}&query=${encodeURIComponent(question)}`
-      )
+      const response = await api.post<{
+        projectId: string
+        question: string
+        answer: string
+        sources: { meetingId: string; chunkIndex: number; excerpt: string }[]
+        provider: string
+      }>(`/projects/${projectId}/ask-ai`, {
+        question: question.trim(),
+      })
 
       const assistantMessage: Message = {
         role: 'assistant',
-        content: response.data.results && response.data.results.length > 0
-          ? `Based on your project history: ${response.data.results[0].content}`
-          : "I couldn't find specific information about that in your project history."
+        content: response.data.answer
       }
 
       setMessages(prev => [...prev, assistantMessage])
     } catch (error) {
       console.error('Ask assistant error:', error)
+      const message = error instanceof Error
+        ? error.message
+        : 'Sorry, I encountered an error while searching your project knowledge.'
       const errorMessage: Message = {
         role: 'assistant',
-        content: 'Sorry, I encountered an error while searching your project knowledge.'
+        content: message
       }
       setMessages(prev => [...prev, errorMessage])
     } finally {

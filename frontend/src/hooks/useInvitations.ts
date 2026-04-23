@@ -1,28 +1,9 @@
 import { create } from 'zustand';
 import { invitationsApi } from '@/lib/api';
-
-interface Invitation {
-  id: string;
-  projectId: string;
-  senderId: string;
-  project: {
-    id: string;
-    name: string;
-    description?: string;
-  };
-  sender: {
-    id: string;
-    name: string;
-    email: string;
-  };
-  status: 'PENDING' | 'ACCEPTED' | 'REJECTED';
-  expiresAt?: string;
-  createdAt: string;
-  updatedAt: string;
-}
+import type { ProjectInvitation } from '@/types';
 
 interface InvitationState {
-  invitations: Invitation[];
+  invitations: ProjectInvitation[];
   unreadCount: number;
   loading: boolean;
   error: string | null;

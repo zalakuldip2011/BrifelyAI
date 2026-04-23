@@ -12,9 +12,11 @@ import { Calendar, Clock, Loader2, AlertCircle } from 'lucide-react'
 interface ScheduleMeetingModalProps {
   open: boolean
   onClose: () => void
+  defaultProjectId?: string
+  lockProject?: boolean
 }
 
-export function ScheduleMeetingModal({ open, onClose }: ScheduleMeetingModalProps) {
+export function ScheduleMeetingModal({ open, onClose, defaultProjectId, lockProject = false }: ScheduleMeetingModalProps) {
   const [title, setTitle] = useState('')
   const [meetingUrl, setMeetingUrl] = useState('')
   const [date, setDate] = useState('')
@@ -26,9 +28,14 @@ export function ScheduleMeetingModal({ open, onClose }: ScheduleMeetingModalProp
 
   useEffect(() => {
     if (open) {
-      fetchProjects()
+      if (!lockProject) {
+        fetchProjects()
+      }
+      if (defaultProjectId) {
+        setProjectId(defaultProjectId)
+      }
     }
-  }, [open, fetchProjects])
+  }, [open, fetchProjects, defaultProjectId, lockProject])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -41,6 +48,11 @@ export function ScheduleMeetingModal({ open, onClose }: ScheduleMeetingModalProp
 
     if (!date || !time) {
       setError('Please select both date and time')
+      return
+    }
+
+    if (lockProject && !projectId) {
+      setError('Project is required for this scheduled meeting')
       return
     }
 
@@ -85,7 +97,7 @@ export function ScheduleMeetingModal({ open, onClose }: ScheduleMeetingModalProp
       setMeetingUrl('')
       setDate('')
       setTime('')
-      setProjectId('')
+      setProjectId(defaultProjectId || '')
       onClose()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to schedule meeting')
@@ -175,24 +187,30 @@ export function ScheduleMeetingModal({ open, onClose }: ScheduleMeetingModalProp
             </div>
           </div>
 
-          <div>
-            <label htmlFor="sched-project" className="text-sm text-muted-foreground mb-1.5 block">
-              Project (optional)
-            </label>
-            <select
-              id="sched-project"
-              value={projectId}
-              onChange={(e) => setProjectId(e.target.value)}
-              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm glass-panel"
-            >
-              <option value="">No project (Individual)</option>
-              {projects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          {!lockProject ? (
+            <div>
+              <label htmlFor="sched-project" className="text-sm text-muted-foreground mb-1.5 block">
+                Project (optional)
+              </label>
+              <select
+                id="sched-project"
+                value={projectId}
+                onChange={(e) => setProjectId(e.target.value)}
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm glass-panel"
+              >
+                <option value="">No project (Individual)</option>
+                {projects.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <div className="p-3 rounded-lg bg-muted/30 border border-white/5">
+              <p className="text-xs text-muted-foreground">This meeting will be scheduled for the current project.</p>
+            </div>
+          )}
 
           {/* Supported platforms */}
           <div className="p-3 rounded-lg bg-muted/30 border border-white/5">

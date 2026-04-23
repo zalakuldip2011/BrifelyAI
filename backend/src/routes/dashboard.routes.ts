@@ -5,6 +5,7 @@ import {
   getActionStats,
   getMeetingTrends,
   getSpeakerAnalytics,
+  getAdvancedSpeakerAnalytics,
   getProjectStats,
 } from '../controllers/dashboard.controller';
 
@@ -18,6 +19,7 @@ router.get('/stats', getStats);
 router.get('/actions/stats', getActionStats);
 router.get('/trends/meetings', getMeetingTrends);
 router.get('/analytics/speakers', getSpeakerAnalytics);
+router.get('/analytics/speakers/advanced', getAdvancedSpeakerAnalytics);
 router.get('/project/:projectId/stats', getProjectStats);
 
 export default router;

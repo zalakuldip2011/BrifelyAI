@@ -2,7 +2,6 @@
 
 import { useEffect, useState, memo, useCallback } from 'react'
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
-import { Card, CardContent } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { MeetingCard } from '@/components/meetings/MeetingCard'
 import { AddIndividualMeetingModal } from '@/components/meetings/AddIndividualMeetingModal'
@@ -12,6 +11,8 @@ import { useMeetings } from '@/hooks/useMeetings'
 import { Meeting } from '@/types'
 import { Video, Loader2, RefreshCw, Wifi, WifiOff, Zap, Plus, User, FolderKanban, Calendar } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { EmptyState } from '@/components/ui/empty-state'
+import { StatusMessage } from '@/components/ui/status-message'
 
 function MeetingsList({ 
   meetings, 
@@ -36,13 +37,11 @@ function MeetingsList({
 
   if (meetings.length === 0) {
     return (
-      <Card className="glass-panel">
-        <CardContent className="flex flex-col items-center justify-center h-64">
-          <Video className="w-12 h-12 text-muted-foreground mb-4" />
-          <p className="text-muted-foreground">{emptyMessage}</p>
-          <p className="text-sm text-muted-foreground mt-1">{emptySubMessage}</p>
-        </CardContent>
-      </Card>
+      <EmptyState
+        icon={Video}
+        title={emptyMessage}
+        description={emptySubMessage}
+      />
     )
   }
 
@@ -207,9 +206,7 @@ export default memo(function MeetingsPage() {
 
         {/* Sync status message */}
         {syncMessage && (
-          <div className="p-3 rounded-lg bg-primary/10 border border-primary/20 text-sm">
-            {syncMessage}
-          </div>
+          <StatusMessage type="info" message={syncMessage} />
         )}
 
         {/* Scheduled Meetings Section */}
@@ -258,24 +255,13 @@ export default memo(function MeetingsPage() {
           <TabsContent value="individual" className="mt-6">
             <div className="space-y-4">
               {individualMeetings.length === 0 && !isLoading && (
-                <Card className="glass-panel">
-                  <CardContent className="flex flex-col items-center justify-center h-64">
-                    <User className="w-12 h-12 text-muted-foreground mb-4" />
-                    <p className="text-muted-foreground">No individual meetings yet</p>
-                    <p className="text-sm text-muted-foreground mt-1 mb-4">
-                      Record standalone meetings that aren&apos;t tied to any project
-                    </p>
-                    <Button
-                      variant="gradient"
-                      size="sm"
-                      onClick={() => setShowIndividualModal(true)}
-                      className="flex items-center gap-2"
-                    >
-                      <Plus className="w-4 h-4" />
-                      New Individual Meeting
-                    </Button>
-                  </CardContent>
-                </Card>
+                <EmptyState
+                  icon={User}
+                  title="No individual meetings yet"
+                  description="Record standalone meetings that are not tied to any project."
+                  actionLabel="New Individual Meeting"
+                  onAction={() => setShowIndividualModal(true)}
+                />
               )}
               {individualMeetings.length > 0 && (
                 <MeetingsList

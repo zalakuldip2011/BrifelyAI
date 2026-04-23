@@ -4,6 +4,7 @@ import type { MeetingContext } from './ai.service';
 import { meetingService } from './meeting.service';
 import { embeddingService } from './embedding.service';
 import { emailService } from './email.service';
+import { parseDeadlineExpression } from '../utils/deadline-parser';
 import logger from '../config/logger';
 
 const prisma = new PrismaClient();
@@ -36,7 +37,8 @@ class ProcessingService {
     meetingId: string,
     projectId: string | null,
     userId: string,
-    actionItems: any[]
+    actionItems: any[],
+    referenceDate: Date
   ): Promise<number> {
     let count = 0;
 
@@ -52,7 +54,7 @@ class ProcessingService {
             userId,
             title: item.task,
             assignedTo: item.owner,
-            dueDate: item.deadline ? this.parseDeadline(item.deadline) : null,
+            dueDate: item.deadline ? parseDeadlineExpression(item.deadline, referenceDate) : null,
             status: 'PENDING',
             context: item.context || null,
           },
@@ -119,50 +121,6 @@ class ProcessingService {
     }
 
     return count;
-  }
-
-  /**
-   * Parse deadline string to Date
-   */
-  private parseDeadline(deadline: string): Date | null {
-    try {
-      // Try parsing ISO date
-      if (/^\d{4}-\d{2}-\d{2}$/.test(deadline)) {
-        return new Date(deadline);
-      }
-
-      // Handle relative dates
-      const now = new Date();
-      const lowerDeadline = deadline.toLowerCase();
-
-      if (lowerDeadline.includes('tomorrow')) {
-        now.setDate(now.getDate() + 1);
-        return now;
-      }
-
-      if (lowerDeadline.includes('next week')) {
-        now.setDate(now.getDate() + 7);
-        return now;
-      }
-
-      if (lowerDeadline.includes('end of week')) {
-        const day = now.getDay();
-        const daysToFriday = day <= 5 ? 5 - day : 7 - day + 5;
-        now.setDate(now.getDate() + daysToFriday);
-        return now;
-      }
-
-      if (lowerDeadline.includes('next month')) {
-        now.setMonth(now.getMonth() + 1);
-        return now;
-      }
-
-      // Try parsing as-is
-      const parsed = new Date(deadline);
-      return isNaN(parsed.getTime()) ? null : parsed;
-    } catch {
-      return null;
-    }
   }
 
   /**
@@ -367,7 +325,8 @@ class ProcessingService {
       meetingId,
       null, // no projectId for individual meetings
       meeting.userId,
-      actionItemsForStorage
+      actionItemsForStorage,
+      meeting.scheduledAt || meeting.createdAt
     );
 
     // Store decisions
@@ -534,7 +493,8 @@ class ProcessingService {
         meetingId,
         meeting.projectId,
         meeting.userId,
-        actionItems
+        actionItems,
+        meeting.scheduledAt || meeting.createdAt
       );
 
       // Step 5: Detect context-aware decisions

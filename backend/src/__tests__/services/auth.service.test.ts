@@ -218,6 +218,8 @@ describe('Auth Service', () => {
         name: 'Existing User',
         email,
         password: 'hashedPassword',
+        googleId: null,
+        avatar: null,
         createdAt: new Date(),
         updatedAt: new Date(),
       });
@@ -249,6 +251,8 @@ describe('Auth Service', () => {
       mockPrismaUser.create.mockResolvedValue({
         id: 'new-user-id',
         ...userData,
+        googleId: null,
+        avatar: null,
         createdAt: new Date(),
         updatedAt: new Date(),
       });

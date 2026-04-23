@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { AuthController } from '../controllers/auth.controller';
 import { validate } from '../middleware/validate';
-import { registerSchema, loginSchema, updateNotificationPreferencesSchema } from '../validators/auth.validator';
+import { registerSchema, verifyRegistrationSchema, loginSchema, forgotPasswordRequestSchema, forgotPasswordVerifySchema, googleLoginSchema, updateNotificationPreferencesSchema } from '../validators/auth.validator';
 import { authLimiter } from '../middleware/rateLimiter';
 import { protect } from '../middleware/auth';
 
@@ -15,10 +15,38 @@ router.post(
 );
 
 router.post(
+  '/register/verify',
+  authLimiter,
+  validate(verifyRegistrationSchema),
+  AuthController.verifyRegistration
+);
+
+router.post(
   '/login',
   authLimiter,
   validate(loginSchema),
   AuthController.login
+);
+
+router.post(
+  '/forgot-password/request',
+  authLimiter,
+  validate(forgotPasswordRequestSchema),
+  AuthController.requestForgotPasswordOtp
+);
+
+router.post(
+  '/forgot-password/verify',
+  authLimiter,
+  validate(forgotPasswordVerifySchema),
+  AuthController.verifyForgotPasswordOtp
+);
+
+router.post(
+  '/google',
+  authLimiter,
+  validate(googleLoginSchema),
+  AuthController.googleLogin
 );
 
 router.get(

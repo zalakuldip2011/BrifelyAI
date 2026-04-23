@@ -40,6 +40,15 @@ export const getSpeakerAnalytics = async (req: AuthRequest, res: Response) => {
   }
 };
 
+export const getAdvancedSpeakerAnalytics = async (req: AuthRequest, res: Response) => {
+  try {
+    const analytics = await dashboardService.getSpeakerAnalyticsAdvanced(req.user!.id);
+    successResponse(res, analytics);
+  } catch (error) {
+    errorResponse(res, 'Failed to fetch advanced speaker analytics', 500);
+  }
+};
+
 export const getProjectStats = async (req: AuthRequest, res: Response) => {
   try {
     const { projectId } = req.params;

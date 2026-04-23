@@ -7,7 +7,8 @@ interface Speaker {
   name: string
   wordCount: number
   talkTimeSeconds: number
-  talkRatio: number
+  talkRatio?: number
+  talkRatioPercent?: number
   sentiment?: string
 }
 
@@ -22,9 +23,21 @@ export function SpeakerChart({ speakers }: SpeakerChartProps) {
     return null
   }
 
+  const getRatioPercent = (speaker: Speaker) => {
+    if (typeof speaker.talkRatioPercent === 'number') {
+      return speaker.talkRatioPercent
+    }
+
+    if (typeof speaker.talkRatio === 'number') {
+      return speaker.talkRatio <= 1 ? speaker.talkRatio * 100 : speaker.talkRatio
+    }
+
+    return 0
+  }
+
   const pieData = speakers.map(s => ({
     name: s.name,
-    value: Number((s.talkRatio * 100).toFixed(1)),
+    value: Number(getRatioPercent(s).toFixed(1)),
   }))
 
   const barData = speakers.map(s => ({
@@ -93,7 +106,7 @@ export function SpeakerChart({ speakers }: SpeakerChartProps) {
                 <div className="space-y-1 text-sm text-muted-foreground">
                   <p>Words: <span className="font-medium text-foreground">{speaker.wordCount.toLocaleString()}</span></p>
                   <p>Talk time: <span className="font-medium text-foreground">{(speaker.talkTimeSeconds / 60).toFixed(1)}m</span></p>
-                  <p>Ratio: <span className="font-medium text-foreground">{(speaker.talkRatio * 100).toFixed(1)}%</span></p>
+                  <p>Ratio: <span className="font-medium text-foreground">{getRatioPercent(speaker).toFixed(1)}%</span></p>
                   {speaker.sentiment && (
                     <p>Sentiment: <span className="font-medium text-foreground capitalize">{speaker.sentiment}</span></p>
                   )}

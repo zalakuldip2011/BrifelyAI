@@ -21,6 +21,9 @@ interface Config {
     webhookSecret: string;
     region: string;
   };
+  google: {
+    clientId: string;
+  };
   cors: {
     origin: string;
   };
@@ -60,6 +63,9 @@ const config: Config = {
     apiKey: process.env.RECALL_API_KEY,          // guaranteed non-empty above
     webhookSecret: process.env.RECALL_WEBHOOK_SECRET || '',
     region: process.env.RECALL_REGION,            // guaranteed non-empty above
+  },
+  google: {
+    clientId: process.env.GOOGLE_CLIENT_ID || '',
   },
   cors: {
     origin: process.env.CORS_ORIGIN || 'http://localhost:3000',

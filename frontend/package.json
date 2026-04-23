@@ -7,7 +7,7 @@
     "predev": "npm run clean",
     "dev": "next dev -p 3100",
     "prebuild": "npm run clean",
-    "build": "next build",
+    "build": "node scripts/build-with-retry.js",
     "start": "next start -p 3100",
     "lint": "next lint"
   },

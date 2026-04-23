@@ -17,7 +17,31 @@ export class AuthController {
       res.status(201).json(
         ApiResponse.success(
           result,
-          'User registered successfully',
+          'OTP sent to email. Verify to complete registration.',
+          201
+        )
+      );
+    } catch (error) {
+      if (error instanceof Error) {
+        res.status(400).json(ApiResponse.error(error.message, 400));
+      } else {
+        next(error);
+      }
+    }
+  }
+
+  static async verifyRegistration(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      const result = await AuthService.verifyRegistration(req.body);
+
+      res.status(201).json(
+        ApiResponse.success(
+          result,
+          'Registration verified successfully',
           201
         )
       );
@@ -47,6 +71,83 @@ export class AuthController {
       );
     } catch (error) {
       if (error instanceof Error) {
+        res.status(401).json(ApiResponse.error(error.message, 401));
+      } else {
+        next(error);
+      }
+    }
+  }
+
+  static async requestForgotPasswordOtp(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      const result = await AuthService.requestForgotPasswordOtp(req.body);
+
+      res.status(200).json(
+        ApiResponse.success(
+          result,
+          'If the email exists, an OTP has been sent.',
+          200
+        )
+      );
+    } catch (error) {
+      if (error instanceof Error) {
+        res.status(400).json(ApiResponse.error(error.message, 400));
+      } else {
+        next(error);
+      }
+    }
+  }
+
+  static async verifyForgotPasswordOtp(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      const result = await AuthService.verifyForgotPasswordOtp(req.body);
+
+      res.status(200).json(
+        ApiResponse.success(
+          result,
+          'Password reset successful',
+          200
+        )
+      );
+    } catch (error) {
+      if (error instanceof Error) {
+        res.status(400).json(ApiResponse.error(error.message, 400));
+      } else {
+        next(error);
+      }
+    }
+  }
+
+  static async googleLogin(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      const { idToken } = req.body;
+      const result = await AuthService.googleLogin(idToken);
+      
+      res.status(200).json(
+        ApiResponse.success(
+          result,
+          'Google login successful',
+          200
+        )
+      );
+    } catch (error) {
+      if (error instanceof Error) {
+        if (error.message === 'GOOGLE_AUTH_NOT_CONFIGURED') {
+          res.status(500).json(ApiResponse.error('Google sign-in is not configured on the server.', 500));
+          return;
+        }
         res.status(401).json(ApiResponse.error(error.message, 401));
       } else {
         next(error);

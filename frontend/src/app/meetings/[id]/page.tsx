@@ -6,6 +6,7 @@ import { DashboardLayout } from '@/components/layout/DashboardLayout'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useMeetings } from '@/hooks/useMeetings'
 import { motion } from 'framer-motion'
 import {
@@ -28,7 +29,7 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { SpeakerChart } from '@/components/meetings/SpeakerChart'
-import type { MeetingStatus } from '@/types'
+import type { Meeting, MeetingStatus } from '@/types'
 
 const statusColors: Record<MeetingStatus, string> = {
   SCHEDULED: 'text-[#8aacb9] bg-[#b1c8d2]/15',
@@ -41,6 +42,271 @@ const statusColors: Record<MeetingStatus, string> = {
   FAILED: 'text-[#c97070] bg-[#c97070]/10',
 }
 
+const PDF_PAGE_WIDTH = 612
+const PDF_PAGE_HEIGHT = 792
+const PDF_MARGIN_X = 54
+const PDF_MARGIN_TOP = 54
+const PDF_MARGIN_BOTTOM = 54
+const PDF_FONT_SIZE = 11
+const PDF_LEADING = 14
+
+const formatDurationText = (seconds?: number) => {
+  if (!seconds) return 'N/A'
+  const minutes = Math.floor(seconds / 60)
+  const hours = Math.floor(minutes / 60)
+  if (hours > 0) return `${hours}h ${minutes % 60}m`
+  return `${minutes}m`
+}
+
+const safeFileName = (value: string) =>
+  value
+    .replace(/[^a-z0-9]/gi, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .toLowerCase() || 'meeting'
+
+const sanitizePdfText = (value: string) =>
+  value
+    .replace(/\r\n|\r|\n/g, ' ')
+    .replace(/\t/g, ' ')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[^\x20-\x7E]/g, '?')
+
+const escapePdfText = (value: string) =>
+  sanitizePdfText(value)
+    .replace(/\\/g, '\\\\')
+    .replace(/\(/g, '\\(')
+    .replace(/\)/g, '\\)')
+
+const wrapPdfText = (value: string, maxCharacters: number) => {
+  const words = sanitizePdfText(value).trim().split(/\s+/).filter(Boolean)
+
+  if (words.length === 0) {
+    return ['']
+  }
+
+  const lines: string[] = []
+  let currentLine = ''
+
+  const pushCurrentLine = () => {
+    if (currentLine) {
+      lines.push(currentLine)
+      currentLine = ''
+    }
+  }
+
+  const pushLongWord = (word: string) => {
+    let remaining = word
+    while (remaining.length > maxCharacters) {
+      lines.push(`${remaining.slice(0, Math.max(1, maxCharacters - 1))}-`)
+      remaining = remaining.slice(Math.max(1, maxCharacters - 1))
+    }
+    currentLine = remaining
+  }
+
+  for (const word of words) {
+    if (!currentLine) {
+      if (word.length > maxCharacters) {
+        pushLongWord(word)
+      } else {
+        currentLine = word
+      }
+      continue
+    }
+
+    const nextLine = `${currentLine} ${word}`
+    if (nextLine.length <= maxCharacters) {
+      currentLine = nextLine
+      continue
+    }
+
+    pushCurrentLine()
+    if (word.length > maxCharacters) {
+      pushLongWord(word)
+    } else {
+      currentLine = word
+    }
+  }
+
+  pushCurrentLine()
+  return lines
+}
+
+const buildMeetingReportLines = (meeting: Meeting) => {
+  const lines: string[] = []
+  const addLine = (line = '') => {
+    lines.push(line)
+  }
+  const addWrappedBlock = (text: string) => {
+    text.split(/\r?\n/).forEach((paragraph) => {
+      const trimmedParagraph = paragraph.trim()
+      if (!trimmedParagraph) {
+        addLine('')
+        return
+      }
+
+      wrapPdfText(trimmedParagraph, 90).forEach((line) => addLine(line))
+    })
+  }
+  const addSection = (title: string) => {
+    addLine('')
+    addLine(title)
+    addLine('-'.repeat(Math.max(title.length, 24)))
+  }
+
+  const meetingTypeLabel =
+    meeting.meetingType === 'INDIVIDUAL'
+      ? 'Individual Meeting'
+      : `Project Meeting${meeting.project?.name ? ` (${meeting.project.name})` : ''}`
+
+  addLine('MEETING REPORT')
+  addLine('-'.repeat(80))
+  addLine('')
+  addLine(`Title: ${meeting.title}`)
+  addLine(`Type: ${meetingTypeLabel}`)
+  addLine(`Date: ${new Date(meeting.createdAt).toLocaleDateString()}`)
+  if (meeting.duration) {
+    addLine(`Duration: ${formatDurationText(meeting.duration)}`)
+  }
+  addLine(`Status: ${meeting.status}`)
+  if (meeting.sentiment) {
+    addLine(`Sentiment: ${meeting.sentiment}`)
+  }
+
+  if (meeting.summary) {
+    addSection('EXECUTIVE SUMMARY')
+    addWrappedBlock(meeting.summary)
+  }
+
+  if (meeting.keyPoints?.length) {
+    addSection('KEY POINTS')
+    meeting.keyPoints.forEach((point, index) => {
+      addWrappedBlock(`${index + 1}. ${point}`)
+    })
+  }
+
+  if (meeting.risks?.length) {
+    addSection('RISKS')
+    meeting.risks.forEach((risk, index) => {
+      addWrappedBlock(`${index + 1}. ${risk}`)
+    })
+  }
+
+  if (meeting.actions?.length) {
+    addSection('ACTION ITEMS')
+    meeting.actions.forEach((action, index) => {
+      const actionTitle = action.title || action.task || 'Untitled action'
+      addWrappedBlock(`${index + 1}. ${actionTitle}`)
+      if (action.assignedTo || action.owner) {
+        addWrappedBlock(`   Assigned to: ${action.assignedTo || action.owner}`)
+      }
+      if (action.dueDate || action.deadline) {
+        addWrappedBlock(`   Due: ${new Date(action.dueDate || action.deadline || '').toLocaleDateString()}`)
+      }
+      addWrappedBlock(`   Status: ${action.status}`)
+      addLine('')
+    })
+  }
+
+  if (meeting.decisions?.length) {
+    addSection('DECISIONS')
+    meeting.decisions.forEach((decision, index) => {
+      const decisionTitle = decision.title || decision.decisionText || 'Untitled decision'
+      addWrappedBlock(`${index + 1}. ${decisionTitle}`)
+      if (decision.description || decision.context) {
+        addWrappedBlock(`   Context: ${decision.description || decision.context}`)
+      }
+      addLine('')
+    })
+  }
+
+  if (meeting.transcript) {
+    addSection('FULL TRANSCRIPT')
+    addWrappedBlock(meeting.transcript)
+  }
+
+  return lines
+}
+
+const createPdfDocument = (lines: string[]) => {
+  const maxCharactersPerLine = 90
+  const wrappedLines = lines.flatMap((line) => (line ? wrapPdfText(line, maxCharactersPerLine) : ['']))
+  const linesPerPage = Math.max(1, Math.floor((PDF_PAGE_HEIGHT - PDF_MARGIN_TOP - PDF_MARGIN_BOTTOM) / PDF_LEADING))
+  const pages: string[][] = []
+
+  for (let index = 0; index < wrappedLines.length; index += 1) {
+    const pageIndex = Math.floor(index / linesPerPage)
+    if (!pages[pageIndex]) {
+      pages[pageIndex] = []
+    }
+    pages[pageIndex].push(wrappedLines[index])
+  }
+
+  if (pages.length === 0) {
+    pages.push([''])
+  }
+
+  const pageContentStreams = pages.map((pageLines) => {
+    const textLines = pageLines.map((line) => escapePdfText(line))
+    const commands = [
+      'BT',
+      `/F1 ${PDF_FONT_SIZE} Tf`,
+      `1 0 0 1 ${PDF_MARGIN_X} ${PDF_PAGE_HEIGHT - PDF_MARGIN_TOP - PDF_FONT_SIZE} Tm`,
+      `${PDF_LEADING} TL`,
+    ]
+
+    textLines.forEach((line, index) => {
+      if (index === 0) {
+        commands.push(`(${line}) Tj`)
+      } else {
+        commands.push(`T* (${line}) Tj`)
+      }
+    })
+
+    commands.push('ET')
+    return commands.join('\n')
+  })
+
+  const pageObjectStart = 3
+  const fontObjectNumber = pageObjectStart + pages.length
+  const contentObjectStart = fontObjectNumber + 1
+
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    `<< /Type /Pages /Kids [${pages.map((_, index) => `${pageObjectStart + index} 0 R`).join(' ')}] /Count ${pages.length} >>`,
+    ...pages.map(
+      (_, index) =>
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PDF_PAGE_WIDTH} ${PDF_PAGE_HEIGHT}] /Resources << /Font << /F1 ${fontObjectNumber} 0 R >> >> /Contents ${contentObjectStart + index} 0 R >>`,
+    ),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ...pageContentStreams.map((stream) => `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`),
+  ]
+
+  let pdf = '%PDF-1.4\n'
+  const offsets: number[] = []
+  let currentLength = pdf.length
+
+  objects.forEach((object, index) => {
+    offsets.push(currentLength)
+    const objectEntry = `${index + 1} 0 obj\n${object}\nendobj\n`
+    pdf += objectEntry
+    currentLength += objectEntry.length
+  })
+
+  const xrefStart = currentLength
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
+  offsets.forEach((offset) => {
+    pdf += `${offset.toString().padStart(10, '0')} 00000 n \n`
+  })
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`
+
+  return pdf
+}
+
 export default function MeetingDetailPage() {
   const params = useParams()
   const router = useRouter()
@@ -48,6 +314,7 @@ export default function MeetingDetailPage() {
   const { currentMeeting, isLoading, isSyncing, isFetchingTranscript, fetchMeeting, deleteMeeting, stopRecording, syncMeeting, processMeeting, fetchTranscript } = useMeetings()
   const [syncMessage, setSyncMessage] = useState<string | null>(null)
   const [syncCount, setSyncCount] = useState(0)
+  const [showDeleteDialog, setShowDeleteDialog] = useState(false)
 
   useEffect(() => {
     if (meetingId) {
@@ -123,9 +390,9 @@ export default function MeetingDetailPage() {
   }
 
   const handleDelete = async () => {
-    if (!confirm('Are you sure you want to delete this meeting?')) return
     try {
       await deleteMeeting(meetingId)
+      setShowDeleteDialog(false)
       router.push('/meetings')
     } catch (error) {
       console.error('Failed to delete meeting:', error)
@@ -134,55 +401,12 @@ export default function MeetingDetailPage() {
 
   const handleExportPDF = async () => {
     if (!currentMeeting) return
-    
-    // Create a formatted text document
-    const content = `
-MEETING REPORT
-${'-'.repeat(80)}
-
-Title: ${currentMeeting.title}
-Type: ${currentMeeting.meetingType === 'INDIVIDUAL' ? 'Individual Meeting' : `Project Meeting${currentMeeting.project ? ` (${currentMeeting.project.name})` : ''}`}
-Date: ${new Date(currentMeeting.createdAt).toLocaleDateString()}
-Duration: ${formatDuration(currentMeeting.duration)}
-Status: ${currentMeeting.status}
-${currentMeeting.sentiment ? `Sentiment: ${currentMeeting.sentiment}` : ''}
-
-${currentMeeting.summary ? `
-EXECUTIVE SUMMARY
-${'-'.repeat(80)}
-${currentMeeting.summary}
-` : ''}
-
-${currentMeeting.actions && currentMeeting.actions.length > 0 ? `
-ACTION ITEMS
-${'-'.repeat(80)}
-${currentMeeting.actions.map((a, i) => `
-${i + 1}. ${a.task}
-   Assigned to: ${a.owner || 'Unassigned'}
-   Due: ${a.deadline ? new Date(a.deadline).toLocaleDateString() : 'No deadline'}
-   Status: ${a.status}
-`).join('\n')}
-` : ''}
-
-${currentMeeting.decisions && currentMeeting.decisions.length > 0 ? `
-DECISIONS
-${'-'.repeat(80)}
-${currentMeeting.decisions.map((d, i) => `${i + 1}. ${d.decisionText}${d.context ? `\n   Context: ${d.context}` : ''}`).join('\n\n')}
-` : ''}
-
-${currentMeeting.transcript ? `
-FULL TRANSCRIPT
-${'-'.repeat(80)}
-${currentMeeting.transcript}
-` : ''}
-`.trim()
-
-    // Create a Blob and download
-    const blob = new Blob([content], { type: 'text/plain' })
+    const pdfContent = createPdfDocument(buildMeetingReportLines(currentMeeting))
+    const blob = new Blob([pdfContent], { type: 'application/pdf' })
     const url = window.URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `meeting-${currentMeeting.title.replace(/[^a-z0-9]/gi, '-').toLowerCase()}-${new Date().toISOString().split('T')[0]}.txt`
+    a.download = `meeting-${safeFileName(currentMeeting.title)}-${new Date().toISOString().split('T')[0]}.pdf`
     document.body.appendChild(a)
     a.click()
     window.URL.revokeObjectURL(url)
@@ -197,7 +421,7 @@ ${currentMeeting.transcript}
       '',
       `**Type:** ${currentMeeting.meetingType === 'INDIVIDUAL' ? 'Individual Meeting' : `Project Meeting${currentMeeting.project ? ` (${currentMeeting.project.name})` : ''}`}`,
       `**Date:** ${new Date(currentMeeting.createdAt).toLocaleDateString()}`,
-      `**Duration:** ${formatDuration(currentMeeting.duration)}`,
+      `**Duration:** ${formatDurationText(currentMeeting.duration)}`,
       `**Status:** ${currentMeeting.status}`,
       currentMeeting.sentiment ? `**Sentiment:** ${currentMeeting.sentiment}` : '',
       '',
@@ -248,14 +472,6 @@ ${currentMeeting.transcript}
     a.click()
     window.URL.revokeObjectURL(url)
     document.body.removeChild(a)
-  }
-
-  const formatDuration = (seconds?: number) => {
-    if (!seconds) return 'N/A'
-    const mins = Math.floor(seconds / 60)
-    const hrs = Math.floor(mins / 60)
-    if (hrs > 0) return `${hrs}h ${mins % 60}m`
-    return `${mins}m`
   }
 
   if (isLoading || !currentMeeting) {
@@ -315,7 +531,7 @@ ${currentMeeting.transcript}
               {currentMeeting.duration && (
                 <span className="flex items-center gap-1">
                   <Clock className="w-4 h-4" />
-                  {formatDuration(currentMeeting.duration)}
+                  {formatDurationText(currentMeeting.duration)}
                 </span>
               )}
               {currentMeeting.speakersData?.speakers && (
@@ -372,11 +588,30 @@ ${currentMeeting.transcript}
               <FileText className="w-4 h-4 mr-2" />
               Export MD
             </Button>
-            <Button variant="outline" size="icon" onClick={handleDelete}>
+            <Button variant="outline" size="icon" onClick={() => setShowDeleteDialog(true)}>
               <Trash2 className="w-4 h-4 text-destructive" />
             </Button>
           </div>
         </div>
+
+        <Dialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
+          <DialogContent className="sm:max-w-[460px]">
+            <DialogHeader>
+              <DialogTitle>Delete Meeting</DialogTitle>
+              <DialogDescription>
+                Are you sure you want to delete this meeting? This action cannot be undone.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setShowDeleteDialog(false)}>
+                Cancel
+              </Button>
+              <Button variant="destructive" onClick={handleDelete}>
+                Delete Meeting
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         {/* Sync message */}
         {syncMessage && (

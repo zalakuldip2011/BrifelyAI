@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { StatusMessage } from '@/components/ui/status-message'
 import { useAuth } from '@/hooks/useAuth'
 import { useTheme } from '@/hooks/useTheme'
 import { authApi } from '@/lib/api'
@@ -24,7 +25,6 @@ import {
   Lock,
   Eye,
   EyeOff,
-  Check,
   AlertTriangle,
   Loader2,
 } from 'lucide-react'
@@ -59,6 +59,7 @@ export default function SettingsPage() {
   // Delete account state
   const [deleteConfirm, setDeleteConfirm] = useState('')
   const [deleting, setDeleting] = useState(false)
+  const [deleteMessage, setDeleteMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
   useEffect(() => {
     if (user) {
@@ -128,13 +129,16 @@ export default function SettingsPage() {
     if (deleteConfirm !== 'DELETE') return
     
     setDeleting(true)
+    setDeleteMessage(null)
     try {
       await authApi.deleteAccount()
+      setDeleteMessage({ type: 'success', text: 'Account deleted successfully. Redirecting to login...' })
       clearAuth()
       window.location.href = '/auth/login'
     } catch (error) {
       setDeleting(false)
-      alert('Failed to delete account. Please try again.')
+      setDeleteMessage({ type: 'error', text: 'Failed to delete account. Please try again.' })
+      setTimeout(() => setDeleteMessage(null), 5000)
     }
   }
 
@@ -247,22 +251,10 @@ export default function SettingsPage() {
                   </div>
 
                   {profileMessage && (
-                    <motion.div
-                      initial={{ opacity: 0, y: -10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      className={`p-3 rounded-lg flex items-center gap-2 ${
-                        profileMessage.type === 'success'
-                          ? 'bg-green-500/10 text-green-500 border border-green-500/20'
-                          : 'bg-red-500/10 text-red-500 border border-red-500/20'
-                      }`}
-                    >
-                      {profileMessage.type === 'success' ? (
-                        <Check className="w-4 h-4" />
-                      ) : (
-                        <AlertTriangle className="w-4 h-4" />
-                      )}
-                      {profileMessage.text}
-                    </motion.div>
+                    <StatusMessage
+                      type={profileMessage.type === 'success' ? 'success' : 'error'}
+                      message={profileMessage.text}
+                    />
                   )}
 
                   <Button
@@ -385,22 +377,10 @@ export default function SettingsPage() {
                   </div>
 
                   {notificationMessage && (
-                    <motion.div
-                      initial={{ opacity: 0, y: -10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      className={`p-3 rounded-lg flex items-center gap-2 ${
-                        notificationMessage.type === 'success'
-                          ? 'bg-green-500/10 text-green-500 border border-green-500/20'
-                          : 'bg-red-500/10 text-red-500 border border-red-500/20'
-                      }`}
-                    >
-                      {notificationMessage.type === 'success' ? (
-                        <Check className="w-4 h-4" />
-                      ) : (
-                        <AlertTriangle className="w-4 h-4" />
-                      )}
-                      {notificationMessage.text}
-                    </motion.div>
+                    <StatusMessage
+                      type={notificationMessage.type === 'success' ? 'success' : 'error'}
+                      message={notificationMessage.text}
+                    />
                   )}
 
                   <div className="flex items-center justify-between p-4 rounded-lg bg-background/50 border border-border/50">
@@ -518,22 +498,10 @@ export default function SettingsPage() {
                   </div>
 
                   {passwordMessage && (
-                    <motion.div
-                      initial={{ opacity: 0, y: -10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      className={`p-3 rounded-lg flex items-center gap-2 ${
-                        passwordMessage.type === 'success'
-                          ? 'bg-green-500/10 text-green-500 border border-green-500/20'
-                          : 'bg-red-500/10 text-red-500 border border-red-500/20'
-                      }`}
-                    >
-                      {passwordMessage.type === 'success' ? (
-                        <Check className="w-4 h-4" />
-                      ) : (
-                        <AlertTriangle className="w-4 h-4" />
-                      )}
-                      {passwordMessage.text}
-                    </motion.div>
+                    <StatusMessage
+                      type={passwordMessage.type === 'success' ? 'success' : 'error'}
+                      message={passwordMessage.text}
+                    />
                   )}
 
                   <Button
@@ -570,6 +538,13 @@ export default function SettingsPage() {
                       projects, and transcripts will be permanently deleted.
                     </p>
                     <div className="space-y-3">
+                      {deleteMessage && (
+                        <StatusMessage
+                          type={deleteMessage.type === 'success' ? 'success' : 'error'}
+                          message={deleteMessage.text}
+                        />
+                      )}
+
                       <div className="space-y-2">
                         <label className="text-sm">
                           Type <span className="font-mono font-bold text-red-500">DELETE</span> to confirm

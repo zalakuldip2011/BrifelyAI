@@ -4,9 +4,10 @@ import { DashboardLayout } from '@/components/layout/DashboardLayout'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { EmptyState } from '@/components/ui/empty-state'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '@/lib/api'
-import { AlertTriangle, CheckCircle2, Circle, Clock, Search } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Circle, Clock, Search, Loader2, CheckSquare } from 'lucide-react'
 import { motion } from 'framer-motion'
 import Link from 'next/link'
 
@@ -265,12 +266,15 @@ export default function ActionsPage() {
           <CardContent className="p-0">
             {loading ? (
               <div className="flex items-center justify-center h-64">
-                <p className="text-muted-foreground">Loading...</p>
+                <Loader2 className="w-7 h-7 animate-spin text-primary" />
               </div>
             ) : filteredActions.length === 0 ? (
-              <div className="flex items-center justify-center h-64">
-                <p className="text-muted-foreground">No action items yet</p>
-              </div>
+              <EmptyState
+                icon={CheckSquare}
+                title="No action items yet"
+                description="When meetings are processed, extracted actions will appear here."
+                className="border-0 shadow-none"
+              />
             ) : (
               <div className="divide-y">
                 {filteredActions.map((action, i) => (

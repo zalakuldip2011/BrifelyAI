@@ -115,7 +115,8 @@ class MeetingService {
   async getById(meetingId: string, userId: string, userEmail?: string): Promise<Meeting | null> {
     const normalizedEmail = userEmail?.toLowerCase();
 
-    return prisma.meeting.findFirst({
+    // First check if user created the meeting or is a current member
+    let meeting = await prisma.meeting.findFirst({
       where: {
         id: meetingId,
         OR: [
@@ -125,9 +126,10 @@ class MeetingService {
                 {
                   project: {
                     members: {
-                      some: {
+                      some: ({
                         email: normalizedEmail,
-                      },
+                        removedAt: null,
+                      } as any),
                     },
                   },
                 },
@@ -146,6 +148,54 @@ class MeetingService {
         decisions: true,
       },
     });
+
+    // If not found, check if this was a past meeting (created before removal)
+    if (!meeting && normalizedEmail) {
+      meeting = await prisma.meeting.findFirst({
+        where: {
+          id: meetingId,
+          project: {
+            members: {
+              some: {
+                email: normalizedEmail,
+              },
+            },
+          },
+        },
+        include: {
+          project: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
+          actions: true,
+          decisions: true,
+        },
+      });
+
+      // If found, verify it's a historical meeting (created before removal)
+      if (meeting) {
+        const member = await prisma.projectMember.findFirst({
+          where: {
+            projectId: meeting.projectId!,
+            email: normalizedEmail,
+          },
+          select: ({
+            removedAt: true,
+          } as any),
+        });
+        const removedAt = (member as any)?.removedAt as Date | null | undefined;
+
+        // Only allow if meeting was created before member was removed
+        if (!member || !removedAt || meeting.createdAt < removedAt) {
+          return meeting;
+        }
+        meeting = null;
+      }
+    }
+
+    return meeting;
   }
 
   /**
@@ -165,7 +215,8 @@ class MeetingService {
   async getByProject(projectId: string, userId: string, userEmail?: string): Promise<Meeting[]> {
     const normalizedEmail = userEmail?.toLowerCase();
 
-    return prisma.meeting.findMany({
+    // Get meetings where user is current owner or current member
+    const meetings = await prisma.meeting.findMany({
       where: {
         projectId,
         OR: [
@@ -175,9 +226,10 @@ class MeetingService {
                 {
                   project: {
                     members: {
-                      some: {
+                      some: ({
                         email: normalizedEmail,
-                      },
+                        removedAt: null,
+                      } as any),
                     },
                   },
                 },
@@ -189,14 +241,56 @@ class MeetingService {
         updatedAt: 'desc',
       },
       include: {
-        actions: {
-          select: { id: true, status: true },
-        },
-        decisions: {
-          select: { id: true },
-        },
+              project: {
+                select: {
+                  id: true,
+                  name: true,
+                },
+              },
+              actions: true,
+              decisions: true,
       },
     });
+
+    // If user is not an active member, check if they have removed historical meetings
+    if (meetings.length === 0 && normalizedEmail) {
+      const member = await prisma.projectMember.findFirst({
+        where: ({
+          projectId,
+          email: normalizedEmail,
+          removedAt: { not: null },
+        } as any),
+        select: ({ removedAt: true } as any),
+      });
+
+      if (member?.removedAt) {
+        // User was removed, get only meetings created before removal
+        const historicalMeetings = await prisma.meeting.findMany({
+          where: {
+            projectId,
+            createdAt: {
+              lt: member.removedAt,
+            },
+          },
+          orderBy: {
+            updatedAt: 'desc',
+          },
+          include: {
+            project: {
+              select: {
+                id: true,
+                name: true,
+              },
+            },
+            actions: true,
+            decisions: true,
+          },
+        });
+        return historicalMeetings;
+      }
+    }
+
+    return meetings;
   }
 
   /**
@@ -221,9 +315,10 @@ class MeetingService {
                       {
                         project: {
                           members: {
-                            some: {
+                            some: ({
                               email: normalizedEmail,
-                            },
+                              removedAt: null,
+                            } as any),
                           },
                         },
                       },
@@ -240,9 +335,10 @@ class MeetingService {
                         meetingType: 'PROJECT' as MeetingType,
                         project: {
                           members: {
-                            some: {
+                            some: ({
                               email: normalizedEmail,
-                            },
+                              removedAt: null,
+                            } as any),
                           },
                         },
                       },
@@ -251,7 +347,7 @@ class MeetingService {
               ],
             };
 
-    return prisma.meeting.findMany({
+    let meetings = await prisma.meeting.findMany({
       where,
       orderBy: {
         updatedAt: 'desc',
@@ -264,14 +360,63 @@ class MeetingService {
             name: true,
           },
         },
-        actions: {
-          select: { id: true, status: true },
-        },
-        decisions: {
-          select: { id: true },
-        },
+            actions: true,
+            decisions: true,
       },
     });
+
+    // Add historical meetings for removed members
+    if (normalizedEmail && meetingType !== 'INDIVIDUAL') {
+      const removedFromProjects = await prisma.projectMember.findMany({
+        where: ({
+          email: normalizedEmail,
+          removedAt: { not: null },
+        } as any),
+        select: ({
+          projectId: true,
+          removedAt: true,
+        } as any),
+      });
+
+      if (removedFromProjects.length > 0) {
+        const historicalWhere = removedFromProjects
+          .filter((member) => member.removedAt)
+          .map((member) => ({
+            projectId: member.projectId,
+            createdAt: { lt: member.removedAt! },
+          }));
+
+        const historicalMeetings = await prisma.meeting.findMany({
+          where: {
+            OR: historicalWhere,
+          },
+          orderBy: {
+            updatedAt: 'desc',
+          },
+          include: {
+            project: {
+              select: {
+                id: true,
+                name: true,
+              },
+            },
+            actions: true,
+            decisions: true,
+          },
+        });
+
+        // Combine and deduplicate
+        const meetingIds = new Set(meetings.map(m => m.id));
+        const deduped = [
+          ...meetings,
+          ...historicalMeetings.filter(m => !meetingIds.has(m.id)),
+        ];
+        deduped.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+        meetings = limit ? deduped.slice(0, limit) : deduped;
+      }
+    }
+
+    return meetings;
   }
 
   /**

@@ -316,6 +316,52 @@ export class ProjectController {
     }
   }
 
+  static async removeMemberById(
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.userId) {
+        res.status(401).json(ApiResponse.error('Unauthorized', 401));
+        return;
+      }
+
+      const { projectId, memberId } = req.params;
+      const result = await ProjectService.removeMemberById(req.userId, projectId, memberId);
+
+      res.status(200).json(
+        ApiResponse.success(result, 'Project member removed successfully', 200)
+      );
+    } catch (error) {
+      if (error instanceof Error) {
+        if (error.message === 'FORBIDDEN') {
+          res.status(403).json(ApiResponse.error('Only project owner can remove members', 403));
+          return;
+        }
+        if (error.message === 'Project not found') {
+          res.status(404).json(ApiResponse.error(error.message, 404));
+          return;
+        }
+        if (error.message === 'MEMBER_NOT_FOUND') {
+          res.status(404).json(ApiResponse.error('Member not found', 404));
+          return;
+        }
+        if (error.message === 'CANNOT_REMOVE_OWNER') {
+          res.status(400).json(ApiResponse.error('Cannot remove project owner', 400));
+          return;
+        }
+        if (error.message === 'CANNOT_REMOVE_SELF') {
+          res.status(400).json(ApiResponse.error('Cannot remove yourself', 400));
+          return;
+        }
+        res.status(400).json(ApiResponse.error(error.message, 400));
+        return;
+      }
+      next(error);
+    }
+  }
+
   static async listMembers(
     req: AuthRequest,
     res: Response,

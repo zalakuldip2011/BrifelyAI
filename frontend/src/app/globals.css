@@ -53,15 +53,52 @@
   * {
     @apply border-border;
   }
+  *:focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground antialiased;
     font-feature-settings: "rlig" 1, "calt" 1;
+    background-image:
+      radial-gradient(circle at 8% 10%, rgba(177, 200, 210, 0.2), transparent 36%),
+      radial-gradient(circle at 92% 12%, rgba(190, 214, 225, 0.18), transparent 34%),
+      linear-gradient(180deg, rgba(255, 255, 255, 0.6), rgba(240, 246, 249, 0.6));
+    background-attachment: fixed;
+  }
+
+  .dark body {
+    background-image:
+      radial-gradient(circle at 6% 12%, rgba(177, 200, 210, 0.08), transparent 34%),
+      radial-gradient(circle at 94% 10%, rgba(122, 158, 171, 0.08), transparent 30%),
+      linear-gradient(180deg, rgba(21, 40, 54, 0.92), rgba(18, 34, 46, 0.94));
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: rgba(138, 172, 185, 0.45);
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(138, 172, 185, 0.7);
+    background-clip: content-box;
   }
 }
 
 @layer components {
   .glass-panel {
-    @apply backdrop-blur-sm bg-white/90 dark:bg-card/80 border border-border/50 shadow-md;
+    @apply backdrop-blur-md bg-white/80 dark:bg-card/70 border border-border/50 shadow-md;
     will-change: transform, opacity;
     transform: translateZ(0);
   }
@@ -138,7 +175,7 @@
   }
 
   .card-lift {
-    transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease;
   }
 
   .card-lift:hover {
@@ -239,9 +276,9 @@
 }
 
 .animated-bg {
-  background: radial-gradient(circle at 30% 60%, rgba(177, 200, 210, 0.08) 0%, transparent 50%),
-              radial-gradient(circle at 70% 30%, rgba(190, 214, 225, 0.06) 0%, transparent 50%);
-  animation: pulse-ambient 8s ease-in-out infinite;
+  background: radial-gradient(circle at 22% 58%, rgba(177, 200, 210, 0.08) 0%, transparent 46%),
+              radial-gradient(circle at 76% 24%, rgba(190, 214, 225, 0.07) 0%, transparent 44%);
+  animation: pulse-ambient 12s ease-in-out infinite;
   will-change: opacity;
   transform: translateZ(0);
 }

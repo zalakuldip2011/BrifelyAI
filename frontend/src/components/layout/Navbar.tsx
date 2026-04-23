@@ -2,11 +2,12 @@
 
 import { memo, useState, useCallback, useRef, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
-import { Bell, Search, User, LogOut, ChevronDown, Menu, Sparkles } from 'lucide-react'
+import { Search, User, LogOut, ChevronDown, Menu, Sparkles } from 'lucide-react'
 import { ThemeToggle } from './ThemeToggle'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useAuth } from '@/hooks/useAuth'
 import { useSidebar } from '@/hooks/useSidebar'
+import { InvitationPanel } from '@/components/invitations/InvitationPanel'
 
 export const Navbar = memo(function Navbar() {
   const router = useRouter()
@@ -41,7 +42,7 @@ export const Navbar = memo(function Navbar() {
     <motion.header
       initial={{ y: -10, opacity: 0 }}
       animate={{ y: 0, opacity: 1 }}
-      transition={{ duration: 0.15, ease: 'easeOut' }}
+      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
       className="sticky top-0 z-30 h-16 glass-panel border-b"
       style={{ willChange: 'transform, opacity' }}
       role="banner"
@@ -93,17 +94,8 @@ export const Navbar = memo(function Navbar() {
 
           <ThemeToggle />
 
-          <motion.button
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.95 }}
-            transition={{ duration: 0.1 }}
-            className="relative p-2 rounded-lg glass-panel hover:bg-primary/10 transition-colors duration-150"
-            aria-label="Notifications"
-          >
-            <Bell className="w-5 h-5 text-foreground/70" aria-hidden="true" />
-            <span className="absolute top-1 right-1 w-2 h-2 bg-[#8aacb9] rounded-full animate-pulse" aria-hidden="true" />
-            <span className="sr-only">You have new notifications</span>
-          </motion.button>
+          {/* Project join requests */}
+          <InvitationPanel />
 
           {/* User Menu */}
           <div className="relative" ref={menuRef}>
@@ -129,10 +121,10 @@ export const Navbar = memo(function Navbar() {
             <AnimatePresence>
               {showUserMenu && (
                 <motion.div
-                  initial={{ opacity: 0, y: -5, scale: 0.95 }}
+                  initial={{ opacity: 0, y: -6, scale: 0.97 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -5, scale: 0.95 }}
-                  transition={{ duration: 0.15 }}
+                  exit={{ opacity: 0, y: -6, scale: 0.97 }}
+                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                   className="absolute right-0 mt-2 w-56 rounded-lg glass-panel border border-border/50 shadow-xl py-1 z-50"
                   role="menu"
                   aria-orientation="vertical"

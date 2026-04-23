@@ -11,7 +11,9 @@ model User {
   id                 String              @id @default(uuid())
   name               String
   email              String              @unique
-  password           String
+  password           String?
+  googleId           String?             @unique
+  avatar             String?
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
   actions            Action[]
@@ -23,6 +25,32 @@ model User {
   notifications      Notification[]
 
   @@map("users")
+}
+
+model RegistrationOtp {
+  email        String   @id
+  name         String
+  passwordHash String
+  otpHash      String
+  expiresAt    DateTime
+  attempts     Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([expiresAt])
+  @@map("registration_otps")
+}
+
+model PasswordResetOtp {
+  email     String   @id
+  otpHash   String
+  expiresAt DateTime
+  attempts  Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([expiresAt])
+  @@map("password_reset_otps")
 }
 
 model Project {
@@ -50,6 +78,7 @@ model ProjectMember {
   email     String
   role      ProjectMemberRole @default(MEMBER)
   addedAt   DateTime          @default(now())
+  removedAt DateTime?
   userId    String?
   project   Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
   user      User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
@@ -58,6 +87,7 @@ model ProjectMember {
   @@unique([projectId, userId])
   @@index([projectId])
   @@index([userId])
+  @@index([removedAt])
   @@index([email])
   @@map("project_members")
 }

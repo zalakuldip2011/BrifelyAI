@@ -43,9 +43,13 @@ export class InvitationService {
           userId: receiverId,
         },
       },
+      select: ({
+        id: true,
+        removedAt: true,
+      } as any),
     });
 
-    if (existingMember) {
+    if (existingMember && !existingMember.removedAt) {
       throw new ApiError('User is already a project member', 409);
     }
 
@@ -145,14 +149,25 @@ export class InvitationService {
 
     // Use transaction to atomically add member and update invitation
     const result = await this.prismaClient.$transaction(async (tx) => {
-      // Add user as project member
-      const member = await tx.projectMember.create({
-        data: {
+      // Add or reactivate user as project member
+      const member = await tx.projectMember.upsert({
+        where: {
+          projectId_email: {
+            projectId: invitation.projectId,
+            email: invitation.receiver.email.toLowerCase(),
+          },
+        },
+        create: {
           projectId: invitation.projectId,
           userId: userId,
-          email: invitation.receiver.email,
+          email: invitation.receiver.email.toLowerCase(),
           role: 'MEMBER',
         },
+        update: {
+          userId: userId,
+          role: 'MEMBER',
+          removedAt: null,
+        } as any,
       });
 
       // Update invitation status

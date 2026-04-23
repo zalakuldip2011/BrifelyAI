@@ -13,6 +13,7 @@ process.env.RECALL_WEBHOOK_SECRET = 'test-webhook-secret';
 process.env.RECALL_REGION = 'us-west-2';
 process.env.OPENAI_API_KEY = 'test-openai-api-key';
 process.env.GROQ_API_KEY = 'test-groq-api-key';
+process.env.GOOGLE_CLIENT_ID = '123456789012-testgoogleclient.apps.googleusercontent.com';
 
 // Global test timeout
 jest.setTimeout(30000);

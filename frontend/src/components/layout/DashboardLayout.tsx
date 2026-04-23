@@ -34,7 +34,7 @@ export const DashboardLayout = memo(function DashboardLayout({ children }: { chi
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.15 }}
+            transition={{ duration: 0.2, ease: 'easeOut' }}
             className="fixed inset-0 bg-black/50 z-30 lg:hidden"
             onClick={closeMobile}
             aria-hidden="true"
@@ -47,7 +47,7 @@ export const DashboardLayout = memo(function DashboardLayout({ children }: { chi
       {/* Main content - responsive padding */}
       <div 
         className={cn(
-          "transition-all duration-150 ease-out",
+          "transition-all duration-200 ease-out",
           // Mobile: no left padding
           "pl-0",
           // Desktop: dynamic padding based on sidebar state
@@ -60,7 +60,7 @@ export const DashboardLayout = memo(function DashboardLayout({ children }: { chi
           id="main-content"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          transition={{ duration: 0.15, ease: 'easeOut' }}
+          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
           className="relative p-4 sm:p-6"
           style={{ willChange: 'opacity' }}
           tabIndex={-1}

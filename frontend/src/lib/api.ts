@@ -1,4 +1,4 @@
-import { Project, ProjectStats, Meeting, ProjectMember, ProjectJoinRequest } from '@/types'
+import { Project, ProjectStats, Meeting, ProjectMember, ProjectJoinRequest, ProjectInvitation } from '@/types'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api'
 
@@ -48,7 +48,27 @@ class ApiClient {
       headers,
     })
 
-    const data = await response.json()
+    const contentType = response.headers.get('content-type') || ''
+    const isJson = contentType.includes('application/json')
+
+    let data: any
+
+    if (isJson) {
+      data = await response.json()
+    } else {
+      const rawText = await response.text()
+
+      if (!response.ok) {
+        const looksLikeHtml = rawText.trimStart().startsWith('<!DOCTYPE') || rawText.trimStart().startsWith('<html')
+        if (looksLikeHtml) {
+          throw new Error('Server returned HTML instead of JSON. Please restart backend and try again.')
+        }
+
+        throw new Error(rawText || 'API request failed')
+      }
+
+      throw new Error('Server returned unexpected non-JSON response.')
+    }
 
     if (!response.ok) {
       throw new Error(data.message || 'API request failed')
@@ -92,16 +112,31 @@ export const api = new ApiClient()
 // Auth API
 export const authApi = {
   register: (data: { name: string; email: string; password: string }) =>
-    api.post<{ user: { id: string; name: string; email: string }; token: string }>('/auth/register', data),
+    api.post<{ email: string; otpSent: boolean; expiresInSeconds: number }>('/auth/register', data),
+
+  verifyRegisterOtp: (data: { email: string; otp: string }) =>
+    api.post<{ user: { id: string; name: string; email: string; avatar?: string }; token: string }>(
+      '/auth/register/verify',
+      data
+    ),
   
   login: (data: { email: string; password: string }) =>
-    api.post<{ user: { id: string; name: string; email: string }; token: string }>('/auth/login', data),
+    api.post<{ user: { id: string; name: string; email: string; avatar?: string }; token: string }>('/auth/login', data),
+
+  forgotPasswordRequestOtp: (data: { email: string }) =>
+    api.post<{ email: string; otpSent: boolean; expiresInSeconds: number }>('/auth/forgot-password/request', data),
+
+  forgotPasswordVerifyOtp: (data: { email: string; otp: string; newPassword: string }) =>
+    api.post<{ message: string }>('/auth/forgot-password/verify', data),
+
+  googleLogin: (idToken: string) =>
+    api.post<{ user: { id: string; name: string; email: string; avatar?: string }; token: string }>('/auth/google', { idToken }),
   
   getProfile: () => 
-    api.get<{ id: string; name: string; email: string }>('/auth/profile'),
+    api.get<{ id: string; name: string; email: string; avatar?: string }>('/auth/profile'),
 
   updateProfile: (data: { name?: string; email?: string }) =>
-    api.put<{ id: string; name: string; email: string }>('/auth/profile', data),
+    api.put<{ id: string; name: string; email: string; avatar?: string }>('/auth/profile', data),
 
   getPreferences: () =>
     api.get<{ emailSummaryEnabled: boolean }>('/auth/preferences'),
@@ -141,6 +176,11 @@ export const projectsApi = {
 
   removeMember: (projectId: string, userId: string) =>
     api.delete<{ removedUserId: string; projectId: string }>(`/projects/${projectId}/members/${userId}`),
+
+  removeMemberById: (projectId: string, memberId: string) =>
+    api.delete<{ removedMemberId: string; removedUserId?: string | null; projectId: string }>(
+      `/projects/${projectId}/members/by-id/${memberId}`
+    ),
 
   getMembers: (projectId: string) =>
     api.get<ProjectMember[]>(`/projects/${projectId}/members`),
@@ -220,21 +260,21 @@ export const knowledgeApi = {
 export const invitationsApi = {
   getInvitations: (status?: string) => {
     const params = status ? `?status=${status}` : ''
-    return api.get<any[]>(`/invitations${params}`)
+    return api.get<ProjectInvitation[]>(`/invitations${params}`)
   },
 
   createInvitation: (projectId: string, receiverId: string) =>
-    api.post<any>('/invitations', { projectId, receiverId }),
+    api.post<ProjectInvitation>('/invitations', { projectId, receiverId }),
 
   acceptInvitation: (invitationId: string) =>
-    api.post<any>(`/invitations/${invitationId}/accept`, {}),
+    api.post<ProjectInvitation>(`/invitations/${invitationId}/accept`, {}),
 
   rejectInvitation: (invitationId: string) =>
-    api.post<any>(`/invitations/${invitationId}/reject`, {}),
+    api.post<ProjectInvitation>(`/invitations/${invitationId}/reject`, {}),
 
   cancelInvitation: (invitationId: string) =>
     api.delete<{ message: string }>(`/invitations/${invitationId}`),
 
   getSentInvitations: (projectId: string) =>
-    api.get<any[]>(`/invitations/project/${projectId}/sent`),
+    api.get<ProjectInvitation[]>(`/invitations/project/${projectId}/sent`),
 }

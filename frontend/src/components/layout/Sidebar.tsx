@@ -113,7 +113,7 @@ export const Sidebar = memo(function Sidebar() {
       <motion.aside
         initial={false}
         animate={{ width: collapsed ? 80 : 280 }}
-        transition={{ duration: 0.15, ease: 'easeOut' }}
+        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
         className="hidden lg:flex fixed left-0 top-0 h-screen glass-sidebar z-40 flex-col"
         style={{ willChange: 'width' }}
         role="navigation"
@@ -127,7 +127,7 @@ export const Sidebar = memo(function Sidebar() {
                 initial={{ opacity: 0, x: -10 }}
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: -10 }}
-                transition={{ duration: 0.1 }}
+                transition={{ duration: 0.18 }}
                 className="flex items-center gap-2"
               >
                 <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#8aacb9] to-[#b1c8d2] flex items-center justify-center shadow-sm">
@@ -150,7 +150,7 @@ export const Sidebar = memo(function Sidebar() {
           >
             <motion.div
               animate={{ rotate: collapsed ? 180 : 0 }}
-              transition={{ duration: 0.15 }}
+              transition={{ duration: 0.2 }}
             >
               <ChevronLeft className="w-5 h-5 text-foreground/70" aria-hidden="true" />
             </motion.div>
@@ -172,7 +172,7 @@ export const Sidebar = memo(function Sidebar() {
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                transition={{ duration: 0.1 }}
+                transition={{ duration: 0.18 }}
                 className="text-xs text-muted-foreground text-center"
               >
                 © 2026 BrieflyAI
@@ -189,7 +189,7 @@ export const Sidebar = memo(function Sidebar() {
             initial={{ x: -280 }}
             animate={{ x: 0 }}
             exit={{ x: -280 }}
-            transition={{ duration: 0.2, ease: 'easeOut' }}
+            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
             className="lg:hidden fixed left-0 top-0 h-screen w-[280px] glass-sidebar z-50 flex flex-col"
             role="navigation"
             aria-label="Mobile navigation"

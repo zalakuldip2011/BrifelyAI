@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useInvitations } from '@/hooks/useInvitations';
 import { motion, AnimatePresence } from 'framer-motion';
-import Link from 'next/link';
+import { Button } from '@/components/ui/button';
+import { Bell, Check, Loader2, UserPlus2, X } from 'lucide-react';
 
 export const InvitationPanel = () => {
   const { invitations, loading, fetchInvitations, acceptInvitation, rejectInvitation } = useInvitations();
   const [isOpen, setIsOpen] = useState(false);
+  const [actionState, setActionState] = useState<{ id: string; type: 'accept' | 'reject' } | null>(null);
 
   useEffect(() => {
     fetchInvitations();
@@ -20,96 +22,124 @@ export const InvitationPanel = () => {
 
   const handleAccept = async (invitationId: string) => {
     try {
+      setActionState({ id: invitationId, type: 'accept' });
       await acceptInvitation(invitationId);
     } catch (error) {
       // Error is handled in the store
+    } finally {
+      setActionState(null);
     }
   };
 
   const handleReject = async (invitationId: string) => {
     try {
+      setActionState({ id: invitationId, type: 'reject' });
       await rejectInvitation(invitationId);
     } catch (error) {
       // Error is handled in the store
+    } finally {
+      setActionState(null);
     }
   };
 
   return (
     <div className="relative">
-      {/* Notification Bell Button */}
       <button
         onClick={() => setIsOpen(!isOpen)}
-        className="relative p-2 text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200"
+        className="relative p-2 rounded-lg hover:bg-accent/10 transition-colors duration-150"
+        aria-label="Project invitations"
       >
-        <svg
-          className="w-6 h-6"
-          fill="none"
-          stroke="currentColor"
-          viewBox="0 0 24 24"
-        >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth={2}
-            d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"
-          />
-        </svg>
+        <Bell className="w-5 h-5 text-foreground/70" />
         {invitations.length > 0 && (
-          <span className="absolute top-1 right-1 inline-flex items-center justify-center px-2 py-1 text-xs font-bold leading-none text-white transform translate-x-1/2 -translate-y-1/2 bg-red-600 rounded-full">
+          <span className="absolute top-1 right-1 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 text-[11px] font-semibold leading-none text-white transform translate-x-1/2 -translate-y-1/2 bg-destructive rounded-full">
             {invitations.length}
           </span>
         )}
       </button>
 
-      {/* Panel */}
       <AnimatePresence>
         {isOpen && (
           <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            className="absolute right-0 mt-2 w-80 bg-white dark:bg-gray-800 rounded-lg shadow-lg z-50 max-h-96 overflow-y-auto"
+            initial={{ opacity: 0, y: -8, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -8, scale: 0.98 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
+            className="absolute right-0 mt-2 w-[360px] max-w-[calc(100vw-1.5rem)] glass-panel rounded-2xl border border-border/60 shadow-xl z-50 max-h-[420px] overflow-y-auto"
           >
+            <div className="px-4 py-3 border-b border-border/50">
+              <p className="text-sm font-semibold">Project Invitations</p>
+              <p className="text-xs text-muted-foreground">Review pending requests to join teams</p>
+            </div>
+
             {invitations.length === 0 ? (
-              <div className="p-4 text-center text-gray-500 dark:text-gray-400">
-                <p>No pending invitations</p>
+              <div className="p-6 text-center text-muted-foreground">
+                <div className="w-10 h-10 mx-auto rounded-full bg-muted/60 flex items-center justify-center mb-2">
+                  <UserPlus2 className="w-5 h-5" />
+                </div>
+                <p className="text-sm">No pending invitations</p>
               </div>
             ) : (
-              <div className="divide-y divide-gray-200 dark:divide-gray-700">
+              <div className="divide-y divide-border/50">
                 {invitations.map((invitation) => (
                   <div
                     key={invitation.id}
-                    className="p-4 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+                    className="p-4 hover:bg-muted/30 transition-colors"
                   >
                     <div className="flex flex-col gap-2">
                       <div>
-                        <p className="font-semibold text-gray-900 dark:text-white">
-                          {invitation.sender.name} invited you to a project
+                        <p className="font-semibold text-foreground">
+                          {invitation.sender?.name || 'Someone'} invited you to a project
                         </p>
-                        <p className="text-sm text-gray-600 dark:text-gray-400">
-                          Project: {invitation.project.name}
+                        <p className="text-sm text-muted-foreground">
+                          Project: {invitation.project?.name || 'Unknown project'}
                         </p>
                       </div>
 
-                      {invitation.project.description && (
-                        <p className="text-sm text-gray-600 dark:text-gray-400 line-clamp-2">
+                      {invitation.project?.description && (
+                        <p className="text-sm text-muted-foreground line-clamp-2">
                           {invitation.project.description}
                         </p>
                       )}
 
                       <div className="flex gap-2 pt-2">
-                        <button
+                        <Button
                           onClick={() => handleAccept(invitation.id)}
-                          className="flex-1 px-3 py-1 text-sm font-medium text-white bg-blue-600 rounded hover:bg-blue-700 transition-colors"
+                          className="flex-1"
+                          variant="gradient"
+                          size="sm"
+                          disabled={!!actionState}
                         >
-                          Accept
-                        </button>
-                        <button
+                          {actionState?.id === invitation.id && actionState.type === 'accept' ? (
+                            <>
+                              <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
+                              Accepting
+                            </>
+                          ) : (
+                            <>
+                              <Check className="w-4 h-4 mr-1.5" />
+                              Accept
+                            </>
+                          )}
+                        </Button>
+                        <Button
                           onClick={() => handleReject(invitation.id)}
-                          className="flex-1 px-3 py-1 text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-200 dark:bg-gray-700 rounded hover:bg-gray-300 dark:hover:bg-gray-600 transition-colors"
+                          className="flex-1"
+                          variant="outline"
+                          size="sm"
+                          disabled={!!actionState}
                         >
-                          Decline
-                        </button>
+                          {actionState?.id === invitation.id && actionState.type === 'reject' ? (
+                            <>
+                              <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
+                              Declining
+                            </>
+                          ) : (
+                            <>
+                              <X className="w-4 h-4 mr-1.5" />
+                              Decline
+                            </>
+                          )}
+                        </Button>
                       </div>
                     </div>
                   </div>
@@ -120,7 +150,6 @@ export const InvitationPanel = () => {
         )}
       </AnimatePresence>
 
-      {/* Overlay */}
       {isOpen && (
         <div
           className="fixed inset-0 z-40"

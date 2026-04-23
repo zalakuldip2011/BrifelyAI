@@ -9,6 +9,7 @@ import {
   addProjectMemberSchema,
   projectMemberParamsSchema,
   removeProjectMemberSchema,
+  removeProjectMemberByIdSchema,
 } from '../validators/project.validator';
 import { protect } from '../middleware/auth';
 import { askAILimiter } from '../middleware/rateLimiter';
@@ -66,6 +67,12 @@ router.delete(
   '/:projectId/members/:userId',
   validate(removeProjectMemberSchema),
   ProjectController.removeMember
+);
+
+router.delete(
+  '/:projectId/members/by-id/:memberId',
+  validate(removeProjectMemberByIdSchema),
+  ProjectController.removeMemberById
 );
 
 router.get(

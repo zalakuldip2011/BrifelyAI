@@ -77,7 +77,7 @@ export class ProjectService {
               INSERT INTO "project_members" ("id", "projectId", "userId", "email", "role", "addedAt")
               VALUES (gen_random_uuid()::text, ${created.id}, ${userId}, ${owner.email.toLowerCase()}, 'OWNER'::"ProjectMemberRole", NOW())
               ON CONFLICT ("projectId", "email")
-              DO UPDATE SET "role" = 'OWNER'::"ProjectMemberRole", "userId" = ${userId}
+              DO UPDATE SET "role" = 'OWNER'::"ProjectMemberRole", "userId" = ${userId}, "removedAt" = NULL
             `
           );
         } else {
@@ -86,7 +86,7 @@ export class ProjectService {
               INSERT INTO "project_members" ("id", "projectId", "email", "role", "addedAt")
               VALUES (gen_random_uuid()::text, ${created.id}, ${owner.email.toLowerCase()}, 'OWNER'::"ProjectMemberRole", NOW())
               ON CONFLICT ("projectId", "email")
-              DO UPDATE SET "role" = 'OWNER'::"ProjectMemberRole"
+              DO UPDATE SET "role" = 'OWNER'::"ProjectMemberRole", "removedAt" = NULL
             `
           );
         }
@@ -123,6 +123,7 @@ export class ProjectService {
             SELECT "id", "projectId", "userId", "email", "role", "addedAt"
             FROM "project_members"
             WHERE "projectId" = ${projectId}
+              AND "removedAt" IS NULL
             ORDER BY "role" ASC, "addedAt" ASC
           `
         )
@@ -131,6 +132,7 @@ export class ProjectService {
             SELECT "id", "projectId", "email", "role", "addedAt"
             FROM "project_members"
             WHERE "projectId" = ${projectId}
+              AND "removedAt" IS NULL
             ORDER BY "role" ASC, "addedAt" ASC
           `
         );
@@ -152,17 +154,19 @@ export class ProjectService {
           { userId },
           {
             members: {
-              some: {
+              some: ({
                 userId,
-              },
+                removedAt: null,
+              } as any),
             },
           },
           requesterEmail
             ? {
                 members: {
-                  some: {
+                  some: ({
                     email: requesterEmail,
-                  },
+                    removedAt: null,
+                  } as any),
                 },
               }
             : { id: '__NO_MATCH__' },
@@ -196,17 +200,19 @@ export class ProjectService {
           { userId },
           {
             members: {
-              some: {
+              some: ({
                 userId,
-              },
+                removedAt: null,
+              } as any),
             },
           },
           requesterEmail
             ? {
                 members: {
-                  some: {
+                  some: ({
                     email: requesterEmail,
-                  },
+                    removedAt: null,
+                  } as any),
                 },
               }
             : { id: '__NO_MATCH__' },
@@ -299,17 +305,19 @@ export class ProjectService {
           { userId },
           {
             members: {
-              some: {
+              some: ({
                 userId,
-              },
+                removedAt: null,
+              } as any),
             },
           },
           requesterEmail
             ? {
                 members: {
-                  some: {
+                  some: ({
                     email: requesterEmail,
-                  },
+                    removedAt: null,
+                  } as any),
                 },
               }
             : { id: '__NO_MATCH__' },
@@ -393,6 +401,7 @@ export class ProjectService {
                 FROM "project_members"
                 WHERE "projectId" = ${projectId}
                   AND "userId" = ${user.id}
+                  AND "removedAt" IS NULL
                 LIMIT 1
               `
             )
@@ -402,6 +411,7 @@ export class ProjectService {
                 FROM "project_members"
                 WHERE "projectId" = ${projectId}
                   AND "email" = ${normalizedEmail}
+                  AND "removedAt" IS NULL
                 LIMIT 1
               `
             );
@@ -503,6 +513,7 @@ export class ProjectService {
               FROM "project_members"
               WHERE "projectId" = ${projectId}
                 AND "userId" = ${targetUserId}
+                AND "removedAt" IS NULL
               LIMIT 1
             `
           )
@@ -512,6 +523,7 @@ export class ProjectService {
               FROM "project_members"
               WHERE "projectId" = ${projectId}
                 AND "email" = ${normalizedEmail}
+                AND "removedAt" IS NULL
               LIMIT 1
             `
           );
@@ -523,7 +535,8 @@ export class ProjectService {
       if (supportsUserId) {
         await tx.$executeRaw(
           Prisma.sql`
-            DELETE FROM "project_members"
+            UPDATE "project_members"
+            SET "removedAt" = NOW()
             WHERE "projectId" = ${projectId}
               AND "userId" = ${targetUserId}
           `
@@ -531,7 +544,8 @@ export class ProjectService {
       } else {
         await tx.$executeRaw(
           Prisma.sql`
-            DELETE FROM "project_members"
+            UPDATE "project_members"
+            SET "removedAt" = NOW()
             WHERE "projectId" = ${projectId}
               AND "email" = ${normalizedEmail}
           `
@@ -542,6 +556,63 @@ export class ProjectService {
     });
 
     return result;
+  }
+
+  static async removeMemberById(requesterId: string, projectId: string, memberId: string) {
+    const project = await prisma.project.findUnique({
+      where: { id: projectId },
+      select: {
+        id: true,
+        userId: true,
+      },
+    });
+
+    if (!project) {
+      throw new Error('Project not found');
+    }
+
+    if (project.userId !== requesterId) {
+      throw new Error('FORBIDDEN');
+    }
+
+    const memberRows = await prisma.$queryRaw<Array<{ id: string; role: 'OWNER' | 'MEMBER'; userId: string | null }>>(
+      Prisma.sql`
+        SELECT "id", "role", "userId"
+        FROM "project_members"
+        WHERE "id" = ${memberId}
+          AND "projectId" = ${projectId}
+          AND "removedAt" IS NULL
+        LIMIT 1
+      `
+    );
+
+    const member = memberRows[0];
+    if (!member) {
+      throw new Error('MEMBER_NOT_FOUND');
+    }
+
+    if (member.role === 'OWNER') {
+      throw new Error('CANNOT_REMOVE_OWNER');
+    }
+
+    if (member.userId && member.userId === requesterId) {
+      throw new Error('CANNOT_REMOVE_SELF');
+    }
+
+    await prisma.$executeRaw(
+      Prisma.sql`
+        UPDATE "project_members"
+        SET "removedAt" = NOW()
+        WHERE "id" = ${memberId}
+          AND "projectId" = ${projectId}
+      `
+    );
+
+    return {
+      removedMemberId: memberId,
+      removedUserId: member.userId,
+      projectId,
+    };
   }
 }
 

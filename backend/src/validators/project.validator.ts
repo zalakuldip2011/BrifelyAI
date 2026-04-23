@@ -49,6 +49,13 @@ export const removeProjectMemberSchema = z.object({
   }),
 });
 
+export const removeProjectMemberByIdSchema = z.object({
+  params: z.object({
+    projectId: z.string().uuid('Invalid project ID'),
+    memberId: z.string().uuid('Invalid member ID'),
+  }),
+});
+
 export type CreateProjectInput = z.infer<typeof createProjectSchema>['body'];
 export type UpdateProjectInput = z.infer<typeof updateProjectSchema>['body'];
 export type AddProjectMemberInput = z.infer<typeof addProjectMemberSchema>['body'];

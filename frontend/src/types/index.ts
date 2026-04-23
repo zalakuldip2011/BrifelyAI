@@ -38,6 +38,32 @@ export interface ProjectJoinRequest {
   createdAt: string
 }
 
+export interface ProjectInvitation {
+  id: string
+  projectId: string
+  senderId: string
+  receiverId: string
+  status: 'PENDING' | 'ACCEPTED' | 'REJECTED'
+  expiresAt?: string | null
+  createdAt: string
+  updatedAt: string
+  receiver?: {
+    id: string
+    name: string
+    email: string
+  }
+  sender?: {
+    id: string
+    name: string
+    email?: string
+  }
+  project?: {
+    id: string
+    name: string
+    description?: string
+  }
+}
+
 export type MeetingStatus = 'SCHEDULED' | 'PENDING' | 'RECORDING' | 'COMPLETED' | 'TRANSCRIBED' | 'PROCESSING' | 'PROCESSED' | 'FAILED'
 export type MeetingType = 'PROJECT' | 'INDIVIDUAL'
 
@@ -63,7 +89,8 @@ export interface Meeting {
       name: string
       wordCount: number
       talkTimeSeconds: number
-      talkRatio: number
+      talkRatio?: number
+      talkRatioPercent?: number
       sentiment?: string
     }[]
   }
@@ -116,9 +143,18 @@ export interface Action {
   id: string
   meetingId: string
   title: string
+  description?: string | null
   assignedTo?: string | null
   dueDate?: string | null
   status: string
+  meeting?: {
+    id: string
+    title: string
+  } | null
+  project?: {
+    id: string
+    name: string
+  } | null
   // Legacy aliases kept for backward compatibility with older UI code.
   task?: string
   owner?: string
@@ -133,6 +169,14 @@ export interface Decision {
   meetingId: string
   title: string
   description?: string | null
+  meeting?: {
+    id: string
+    title: string
+  } | null
+  project?: {
+    id: string
+    name: string
+  } | null
   // Legacy aliases kept for backward compatibility with older UI code.
   decisionText?: string
   context?: string

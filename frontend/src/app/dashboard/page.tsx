@@ -3,7 +3,7 @@
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { motion } from 'framer-motion'
-import { Video, CheckSquare, FileText, TrendingUp, Clock, FolderOpen } from 'lucide-react'
+import { Video, CheckSquare, FileText, TrendingUp, Clock } from 'lucide-react'
 import { useEffect, useState, memo, useMemo } from 'react'
 import { api } from '@/lib/api'
 import Link from 'next/link'
@@ -31,10 +31,10 @@ const StatCard = memo(function StatCard({
     <motion.div
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.15, delay: index * 0.03, ease: 'easeOut' }}
+      transition={{ duration: 0.24, delay: index * 0.05, ease: [0.22, 1, 0.36, 1] }}
       style={{ willChange: 'transform, opacity' }}
     >
-      <Card className="glass-panel hover:shadow-lg transition-shadow duration-150 cursor-pointer">
+      <Card className="glass-panel card-lift cursor-pointer">
         <CardHeader className="flex flex-row items-center justify-between pb-2">
           <CardTitle className="text-sm font-medium text-muted-foreground">
             {stat.title}
@@ -112,7 +112,7 @@ export default memo(function DashboardPage() {
           <motion.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.15, delay: 0.12, ease: 'easeOut' }}
+            transition={{ duration: 0.24, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
             style={{ willChange: 'transform, opacity' }}
           >
             <Card className="glass-panel">
@@ -156,7 +156,7 @@ export default memo(function DashboardPage() {
           <motion.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.15, delay: 0.15, ease: 'easeOut' }}
+            transition={{ duration: 0.24, delay: 0.15, ease: [0.22, 1, 0.36, 1] }}
             style={{ willChange: 'transform, opacity' }}
           >
             <Card className="glass-panel">
